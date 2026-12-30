@@ -5,9 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SmartClock safe mode</title>
 <style>
-  body { font: 16px/1.5 system-ui, sans-serif; max-width: 600px; margin: 0 auto; padding: 16px; color: #212529; }
-  button { font: inherit; min-height: 44px; }
+  :root { color-scheme: dark; --bg: #10212a; --text: #e4eef0; --quiet: #a3bac2; --line: #2b444f; --edge: #648390; --field: #0a171e; --button: #21404d; --accent: #f4c453; --danger: #ffa596; }
+  :root.light { color-scheme: light; --bg: #e2eaeb; --text: #10252e; --quiet: #415b66; --line: #b4c5ca; --edge: #64808b; --field: #fff; --button: #fff; --accent: #0a6075; --danger: #a3281a; }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; background: var(--bg); color: var(--text); }
+  h1 { font: 700 1.6rem/1.2 ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", Quicksand, Nunito, Calibri, system-ui, sans-serif; }
+  a { color: var(--accent); }
+  button { font: inherit; min-height: 44px; max-width: 100%; box-sizing: border-box; }
+  button { padding: 8px 18px; border: 1px solid var(--edge); border-radius: 22px; background: var(--button); color: var(--text); font-weight: 600; cursor: pointer; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 </style>
+<script>
+  try { if (localStorage.theme === 'light') document.documentElement.className = 'light'; } catch (e) { /* storage is off: stay dark */ }
+</script>
 </head>
 <body>
 <main>

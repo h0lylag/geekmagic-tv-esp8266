@@ -3,43 +3,91 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SmartClock Control</title>
+<title>SmartClock</title>
 <style>
+  :root { color-scheme: dark; --bg: #10212a; --text: #e4eef0; --quiet: #a3bac2; --line: #2b444f; --edge: #648390; --field: #0a171e; --button: #21404d; --accent: #f4c453; --danger: #ffa596; --case: #dbe3e4; }
+  :root.light { color-scheme: light; --bg: #e2eaeb; --text: #10252e; --quiet: #415b66; --line: #b4c5ca; --edge: #64808b; --field: #fff; --button: #fff; --accent: #0a6075; --danger: #a3281a; --case: #9fb3b9; }
   * { box-sizing: border-box; }
-  body { font: 16px/1.5 system-ui, sans-serif; margin: 0; padding: 12px; background: #f8f9fa; color: #212529; }
-  main { max-width: 600px; margin: 0 auto; }
-  h1 { background: #0056b3; color: #fff; padding: 12px 16px; margin: 0; font-size: 1.5rem; text-align: center; border-radius: 8px; }
-  section { background: #fff; border: 1px solid #dee2e6; border-radius: 8px; margin: 14px 0; padding: 0 15px 15px; }
-  h2 { font-size: 1.1rem; margin: 0 -15px 12px; padding: 8px 15px; background: #e9ecef; color: #004a9c; border-radius: 8px 8px 0 0; }
-  label { display: block; margin-top: 12px; font-weight: bold; }
-  input, select { width: 100%; min-height: 44px; padding: 8px 10px; margin-top: 3px; border: 1px solid #6c757d; border-radius: 4px; font: inherit; background: #fff; }
-  button, .button { display: inline-block; min-height: 44px; margin: 10px 6px 0 0; padding: 9px 15px; border: 0; border-radius: 5px; background: #0056b3; color: #fff; font: inherit; text-decoration: none; cursor: pointer; }
-  button:hover, .button:hover { background: #003d80; }
-  button:disabled { opacity: .6; }
-  button.danger { background: #b02a37; }
-  :focus-visible { outline: 3px solid #ff9800; outline-offset: 2px; }
-  .hint { margin: 6px 0 0; font-size: .9rem; color: #495057; }
-  #status { position: sticky; top: 0; z-index: 1; margin: 10px 0 0; padding: 10px 12px; border-radius: 5px; background: #d9f2e3; color: #0b4a24; }
-  #status.error { background: #f8d7da; color: #6b1420; }
+  [hidden] { display: none !important; }
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 0; padding: 20px 20px 90px; background: var(--bg); color: var(--text); }
+  header, main { max-width: 920px; margin: 0 auto; }
+  header { display: flex; align-items: center; justify-content: space-between; }
+  h1, h2 { font-family: ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", Quicksand, Nunito, Calibri, system-ui, sans-serif; line-height: 1.2; margin: 0; }
+  h1 { font-size: 1.6rem; }
+  h2 { font-size: 1.3rem; }
+  section { padding: 28px 0; border-top: 1px solid var(--line); }
+  section:first-child { border: 0; }
+  form { margin-top: 18px; }
+  label { display: block; margin-top: 14px; font-weight: 600; }
+  label[for=brightness] { display: inline-block; margin-right: 6px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
+  .row > input { flex: 1 1 170px; min-width: 0; }
+  input, select { width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid var(--edge); border-radius: 6px; font: inherit; background: var(--field); color: inherit; }
+  input[type=range] { margin: 0; padding: 0; border: 0; background: none; accent-color: var(--accent); }
+  input[type=file] { padding: 5px; }
+  ::file-selector-button { min-height: 32px; margin-right: 12px; padding: 0 12px; border: 0; border-radius: 4px; background: var(--line); color: var(--text); font: inherit; }
+  ::placeholder { color: var(--quiet); opacity: 1; }
+  button { min-height: 44px; padding: 8px 18px; border: 1px solid var(--edge); border-radius: 22px; background: var(--button); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+  button:hover { border-color: var(--accent); color: var(--accent); }
+  button:disabled { opacity: .6; cursor: default; }
+  button.danger { border-color: var(--danger); background: none; color: var(--danger); }
+  a { color: var(--accent); display: inline-block; padding: 10px 0; margin-right: 22px; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+  .hint { margin: 6px 0 0; font-size: .9rem; color: var(--quiet); }
+  /* The clock: its light on the page follows the brightness */
+  #clock { --light: 0; width: 230px; margin: 28px auto 12px; padding: 15px 15px 30px; border-radius: 30px; background: var(--case); box-shadow: inset 0 -6px 0 rgba(16, 33, 42, .22), 0 0 calc(110px * var(--light)) rgba(168, 226, 240, calc(.5 * var(--light))); }
+  #screen { position: relative; aspect-ratio: 1; overflow: hidden; border-radius: 9px; background: #000; color: #fff; text-align: center; font-family: Arial, Helvetica, sans-serif; }
+  #picture { width: 100%; height: 100%; object-fit: cover; object-position: 0 0; }
+  #face { padding-top: 32%; overflow-wrap: anywhere; }
+  #time { font-size: 2.7rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  #date { font-size: 1.35rem; font-variant-numeric: tabular-nums; }
+  #status { position: fixed; z-index: 1; left: 50%; bottom: 20px; transform: translateX(-50%); width: max-content; max-width: calc(100% - 40px); margin: 0; padding: 11px 20px; border-radius: 10px; background: #cdeedd; color: #0b3d25; font-weight: 600; box-shadow: 0 4px 18px rgba(0, 0, 0, .35); }
+  #status.error { background: #ffd6cf; color: #6d170c; }
+  @media (min-width: 760px) {
+    main { display: grid; grid-template-columns: 300px 1fr; gap: 64px; align-items: start; }
+    #clock { position: sticky; top: 28px; width: 300px; padding: 20px 20px 40px; margin: 28px 0; }
+    #time { font-size: 3.6rem; }
+    #date { font-size: 1.8rem; }
+  }
 </style>
+<script>
+  try { if (localStorage.theme === 'light') document.documentElement.className = 'light'; } catch (e) { /* storage is off: stay dark */ }
+</script>
 </head>
 <body>
-<main>
-<h1>SmartClock Control</h1>
+<header>
+  <h1>SmartClock</h1>
+  <button id="theme">Light mode</button>
+</header>
 <p id="status" role="status" hidden></p>
 
+<main>
+<!-- Drawn here from the settings: the clock cannot send its screen -->
+<div id="clock" aria-hidden="true">
+  <div id="screen">
+    <img id="picture" alt="" hidden>
+    <div id="face"><div id="time">--:--:--</div><div id="date"></div></div>
+  </div>
+</div>
+
+<div>
 <section>
   <h2>Display</h2>
   <form id="brightnessForm">
-    <label for="brightness">Brightness (0-100)</label>
-    <input type="number" id="brightness" min="0" max="100" required>
-    <button>Set brightness</button>
+    <label for="brightness">Brightness</label>
+    <span class="hint" id="brightnessValue"></span>
+    <div class="row">
+      <input type="range" id="brightness" min="0" max="100" required>
+      <button>Set brightness</button>
+    </div>
   </form>
   <form id="timezoneForm">
     <label for="gmtOffset">GMT offset (seconds)</label>
-    <input type="number" id="gmtOffset" min="-43200" max="50400" required aria-describedby="gmtHint">
+    <div class="row">
+      <input type="number" id="gmtOffset" min="-43200" max="50400" required aria-describedby="gmtHint">
+      <button>Set timezone</button>
+    </div>
     <p class="hint" id="gmtHint">3600 is one hour. Add 3600 yourself when daylight saving time starts.</p>
-    <button>Set timezone</button>
   </form>
 </section>
 
@@ -47,39 +95,51 @@
   <h2>Image</h2>
   <form id="uploadForm">
     <label for="fileUpload">JPEG image, 240 x 240 pixels</label>
-    <input type="file" id="fileUpload" accept="image/jpeg" required>
-    <button>Upload and show</button>
+    <div class="row">
+      <input type="file" id="fileUpload" accept="image/jpeg" required>
+      <button>Upload and show</button>
+    </div>
   </form>
   <form id="imageForm">
     <label for="imagePath">Show an uploaded image</label>
-    <input type="text" id="imagePath" maxlength="63" placeholder="/image/photo.jpg" required>
-    <button>Show image</button>
+    <div class="row">
+      <input type="text" id="imagePath" maxlength="63" placeholder="/image/photo.jpg" required>
+      <button>Show image</button>
+      <button type="button" id="showClock">Show the clock</button>
+    </div>
   </form>
   <p class="hint">Images are erased when the clock restarts.</p>
 </section>
 
 <section>
   <h2>WiFi</h2>
-  <button id="scan">Scan networks</button>
   <form id="wifiForm" hidden>
     <label for="wifiNetwork">Network</label>
-    <select id="wifiNetwork" required></select>
+    <div class="row"><select id="wifiNetwork" required></select></div>
     <label for="wifiPassword">Password</label>
-    <input type="password" id="wifiPassword" maxlength="64" autocomplete="off">
-    <button>Connect</button>
+    <div class="row">
+      <input type="password" id="wifiPassword" maxlength="64" autocomplete="off">
+      <button>Connect</button>
+    </div>
   </form>
-  <button id="portal">Open the setup portal</button>
+  <div class="row" style="margin-top: 18px">
+    <button id="scan">Scan networks</button>
+    <button id="portal">Open the setup portal</button>
+  </div>
 </section>
 
 <section>
   <h2>System</h2>
   <p>Firmware version: <strong id="firmwareVersion">...</strong></p>
-  <a href="/update" class="button">Firmware update</a>
-  <a href="/log" class="button">Log</a>
-  <a href="/app.json" class="button">Status (JSON)</a>
-  <a href="/space.json" class="button">Storage (JSON)</a>
+  <p>
+    <a href="/update">Firmware update</a>
+    <a href="/log">Log</a>
+    <a href="/app.json">Status (JSON)</a>
+    <a href="/space.json">Storage (JSON)</a>
+  </p>
   <button id="factoryReset" class="danger">Factory reset</button>
 </section>
+</div>
 </main>
 
 <script>
@@ -123,6 +183,39 @@ function onSubmit(id, busy, action) {
   });
 }
 
+let shownImage = ''; // Path of the image on the clock; empty when it shows the time
+let loaded = false;
+
+// Draws the clock on this page. It follows the fields, so a change can be seen before it is set.
+function draw() {
+  const light = $('brightness').value / 100;
+  $('clock').style.setProperty('--light', loaded ? light : 0);
+  $('screen').firstElementChild.style.opacity = $('face').style.opacity = light && 0.15 + 0.85 * light;
+  $('brightnessValue').textContent = loaded ? $('brightness').value + '%' : '';
+  $('picture').hidden = !shownImage || !$('picture').src;
+  $('face').hidden = !$('picture').hidden;
+  if (shownImage) {
+    $('time').textContent = 'Image';
+    $('date').textContent = shownImage.split('/').pop();
+  } else if (loaded && $('gmtOffset').validity.valid) {
+    const local = new Date(Date.now() + $('gmtOffset').value * 1000).toISOString();
+    $('time').textContent = local.slice(11, 19);
+    $('date').textContent = local.slice(0, 10).split('-').reverse().join('-');
+  }
+}
+$('brightness').oninput = $('gmtOffset').oninput = draw;
+setInterval(draw, 1000);
+
+function nameTheme() {
+  $('theme').textContent = document.documentElement.className ? 'Dark mode' : 'Light mode';
+}
+$('theme').onclick = () => {
+  const theme = document.documentElement.className = document.documentElement.className ? '' : 'light';
+  try { localStorage.theme = theme; } catch (e) { /* storage is off: until the page is closed */ }
+  nameTheme();
+};
+nameTheme();
+
 onSubmit('brightnessForm', 'Setting brightness...', async () => {
   await request('/set?brt=' + $('brightness').value);
   return 'Brightness set';
@@ -133,20 +226,28 @@ onSubmit('timezoneForm', 'Setting timezone...', async () => {
   return 'Timezone set';
 });
 
-async function showImage(path) {
+// `file` is the image itself, when this page has it: the clock does not send images back.
+async function showImage(path, file) {
   await request('/set?img=' + encodeURIComponent(path));
-  $('imagePath').value = path;
-  return 'Image shown';
+  $('imagePath').value = shownImage = path;
+  URL.revokeObjectURL($('picture').src);
+  if (file) $('picture').src = URL.createObjectURL(file);
+  else $('picture').removeAttribute('src');
+  draw();
+  return path ? 'Image shown' : 'Clock shown';
 }
+
+$('showClock').onclick = () => run($('showClock'), 'Showing the clock...', () => showImage(''));
 
 onSubmit('imageForm', 'Showing image...', () => showImage($('imagePath').value));
 
 onSubmit('uploadForm', 'Uploading...', async () => {
   // The file system of the clock allows short names only, so every upload gets the same name.
   const data = new FormData();
-  data.append('file', $('fileUpload').files[0], 'upload.jpg');
+  const file = $('fileUpload').files[0];
+  data.append('file', file, 'upload.jpg');
   await request('/doUpload?dir=/image/', { method: 'POST', body: data });
-  return showImage('/image/upload.jpg');
+  return showImage('/image/upload.jpg', file);
 });
 
 $('scan').onclick = () => run($('scan'), 'Scanning for networks...', async () => {
@@ -177,7 +278,9 @@ $('factoryReset').onclick = () => {
     const app = await (await request('/app.json')).json();
     $('brightness').value = app.brt;
     $('gmtOffset').value = app.gmtOffset;
-    $('imagePath').value = app.img;
+    $('imagePath').value = shownImage = app.img;
+    loaded = true;
+    draw();
     $('firmwareVersion').textContent = (await (await request('/version.json')).json()).version;
   } catch (e) {
     show('Could not read the settings: ' + e.message, true);

@@ -87,3 +87,6 @@ patch(
         r"\1::close(sock);\n        _listen_pcb = int2pcb(-1);\n        return;",
     ),
 )
+
+# Writing to a connection that the other side had closed waited forever
+patch("ClientContextSocket.cpp", (r"(^ssize_t mockWrite\(.*\n\{\n)", r"\1    if (sock < 0)\n        return -1;\n"))

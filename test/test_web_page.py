@@ -31,8 +31,25 @@ def page(shared_clock, browser, request):
 def test_layout_and_accessibility(page):
     page.evaluate("document.querySelector('#wifiForm').hidden = false")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    result = Axe().run(page)
-    assert result.violations_count == 0, result.generate_report()
+    for theme in ("dark", "light"):
+        assert page.evaluate("getComputedStyle(document.documentElement).colorScheme") == theme
+        result = Axe().run(page)
+        assert result.violations_count == 0, result.generate_report()
+        page.locator("#theme").click()
+
+
+def test_theme_is_remembered(page, shared_clock):
+    scheme = "getComputedStyle(document.documentElement).colorScheme"
+    assert page.evaluate(scheme) == "dark"
+    page.get_by_role("button", name="Light mode").click()
+    page.reload()
+    assert page.evaluate(scheme) == "light"
+    page.goto(shared_clock.url + "/update")
+    assert page.evaluate(scheme) == "light"
+    page.go_back()
+    page.get_by_role("button", name="Dark mode").click()
+    page.reload()
+    assert page.evaluate(scheme) == "dark"
 
 
 def test_settings(page, shared_clock):
@@ -54,9 +71,25 @@ def test_upload_and_show_an_image(page, shared_clock):
     page.get_by_role("button", name="Upload and show").click()
     expect(page.get_by_role("status")).to_have_text("Image shown")
     assert shared_clock.get("/app.json").json()["img"] == "/image/upload.jpg"
+    expect(page.locator("#picture")).to_be_visible()
+    page.get_by_role("button", name="Show the clock").click()
+    expect(page.get_by_role("status")).to_have_text("Clock shown")
+    assert shared_clock.get("/app.json").json()["img"] == ""
+    expect(page.locator("#time")).to_contain_text(":")
     page.get_by_label("Show an uploaded image").fill("/image/none & other.jpg")
     page.get_by_role("button", name="Show image").click()
     expect(page.get_by_role("status")).to_have_text("Failed: img not found")
+
+
+def test_drawn_clock_follows_the_fields(page):
+    page.get_by_label("GMT offset").fill("0")
+    before = page.locator("#time").text_content()
+    page.get_by_label("GMT offset").fill("10800")
+    after = page.locator("#time").text_content()
+    assert (int(after[:2]) - int(before[:2])) % 24 in (3, 4)  # 4 when the hour changes in between
+    page.get_by_label("GMT offset").fill("999999")
+    page.get_by_label("Brightness").fill("0")
+    expect(page.locator("#face")).to_have_css("opacity", "0")
 
 
 def test_choose_a_network(page):
@@ -103,6 +136,8 @@ def test_safe_mode_page(new_clock, browser):
 
 def test_update_page(page, shared_clock):
     page.get_by_role("link", name="Firmware update").click()
+    result = Axe().run(page)
+    assert result.violations_count == 0, result.generate_report()
     page.get_by_label("Firmware file").set_input_files({"name": "x.bin", "mimeType": "application/octet-stream", "buffer": JPEG * 500})
     page.get_by_role("button", name="Update firmware").click()
     expect(page.locator("body")).to_contain_text("FAIL")
