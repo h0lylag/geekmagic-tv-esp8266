@@ -8,7 +8,7 @@ Requires Python and [PlatformIO](https://docs.platformio.org/) (`pip install pla
 
 ```bash
 pio run                                                     # build
-pio run -t upload                                           # install over USB, see FLASHING.md
+pio run -t upload                                           # install over USB, see docs/FLASHING.md
 pio run -e ota -t upload --upload-port smartclock.local     # install over WiFi
 pio device monitor                                          # serial log
 ```
@@ -35,16 +35,19 @@ CI also checks `clang-format --dry-run --Werror src/*.cpp src/*.h` and `ruff`.
 
 | File | Contents |
 |---|---|
+| `docs/` | HTTP API and first install over UART |
 | `src/main.cpp` | Start sequence and main loop |
 | `src/wifi_setup.cpp` | Connecting, the clock's own network, factory reset |
 | `src/webserver.cpp` | HTTP API and firmware upload |
 | `src/form_parser.cpp` | Receives uploads; replaces a part of the web server library that hangs when a connection is lost |
 | `web/*.html` | The pages; `scripts/embed_web.py` puts them in the firmware |
-| `src/display.cpp` | Clock, message, image and setup screens |
+| `src/display.cpp` | Clock, message, image and setup screens; the only file that uses the display library |
 | `src/settings.cpp` | Settings and the power cycle counter, in two flash sectors |
 | `src/startup.cpp` | Crash counter and safe mode |
 | `src/firmware_check.cpp` | Checks an uploaded firmware file |
 | `src/storage.cpp` | File system for images |
+| `src/button.cpp` | Short and long presses |
+| `src/logger.cpp` | Log on the serial port and at `/log` |
 | `src/config.h` | Pins, times and limits |
 
 Hardware: ESP8266 (built as NodeMCU v2), ST7789V 240 x 240. MOSI 13, SCLK 14, DC 0, RST 2, backlight 5 (PWM, inverted), button 4.

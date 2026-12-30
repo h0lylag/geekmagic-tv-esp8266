@@ -5,7 +5,7 @@ Shows the time, the date, your own messages and JPEG images on the clock's 240 x
 Tested on the SmallTV Ultra (ESP8266) only. The SmallTV Pro has an ESP32 and needs different firmware.
 
 > [!WARNING]
-> - **First install over UART only.** Installing over WiFi from the original firmware or ESPHome does not work: erase the clock and follow [FLASHING.md](FLASHING.md).
+> - **First install over UART only.** Installing over WiFi from the original firmware or ESPHome does not work: erase the clock and follow [FLASHING.md](docs/FLASHING.md).
 > - **Flash memory wears out.** Every uploaded image is written to flash. Do not upload new images every few seconds, all day long.
 > - **There is no login.** Everyone on your network can control the clock and replace its firmware. Use it on a network you trust. Requests from other websites are refused.
 
@@ -17,7 +17,7 @@ Tested on the SmallTV Ultra (ESP8266) only. The SmallTV Pro has an ESP32 and nee
 
 ## Use
 
-Open `http://smartclock.local` or the address on the display. The page sets brightness and timezone, uploads and shows images, changes the WiFi network, updates the firmware and resets the clock. [API.md](API.md) describes the same functions for scripts and Home Assistant.
+Open `http://smartclock.local` or the address on the display. The page sets brightness and timezone, uploads and shows images, changes the WiFi network, updates the firmware and resets the clock. [API.md](docs/API.md) describes the same functions for scripts and Home Assistant.
 
 - **Timezone** is a fixed offset in seconds (3600 = one hour). Change it yourself for daylight saving time.
 - **Images** must be baseline JPEG, 240 x 240. They are erased at every start.
@@ -27,7 +27,7 @@ Open `http://smartclock.local` or the address on the display. The page sets brig
 
 Download the `.bin` file of a [release](https://github.com/bvweerd/geekmagic-tv-esp8266/releases), open **Firmware update** on the page of the clock and upload it. Settings are kept. A damaged or incomplete file is refused. Going back to version 2.2.4 or older resets brightness and timezone.
 
-Scripts written for version 2.2.4 or older: see [Changed since 2.2.4](API.md#changed-since-224).
+Scripts written for version 2.2.4 or older: see [Changed since 2.2.4](docs/API.md#changed-since-224).
 
 ## When something goes wrong
 

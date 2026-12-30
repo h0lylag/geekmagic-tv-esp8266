@@ -12,12 +12,12 @@ The first install needs a USB-to-TTL converter. Later updates go over WiFi.
 
 - A USB-to-TTL converter (CP2102, CH340, FT232RL or similar) and four jumper wires
 - The clock with its USB cable
-- `smartclock-vX.Y.Z.bin` from the [releases](https://github.com/bvweerd/geekmagic-tv-esp8266/releases), or `.pio/build/nodemcuv2/firmware.bin` that you [built yourself](CONTRIBUTING.md)
+- `smartclock-vX.Y.Z.bin` from the [releases](https://github.com/bvweerd/geekmagic-tv-esp8266/releases), or `.pio/build/nodemcuv2/firmware.bin` that you [built yourself](../CONTRIBUTING.md)
 - Chrome or Edge
 
 ## Wires
 
-![UART connector on the board](assets/UART-pinout.jpg)
+![UART connector on the board](images/uart-pinout.jpg)
 
 | From | To |
 |---|---|
@@ -35,7 +35,7 @@ The first install needs a USB-to-TTL converter. Later updates go over WiFi.
 5. Choose **Install**, select the `.bin` file and wait until it is done.
 6. Disconnect the power, remove the wire from GPIO0 to GND, and connect the power again.
 
-The display now shows the name and password of the network `SmartClock-Setup`. Continue with [First start](README.md#first-start).
+The display now shows the name and password of the network `SmartClock-Setup`. Continue with [First start](../README.md#first-start).
 
 ### From the command line
 
