@@ -77,6 +77,22 @@ static void setupSafeMode() {
     logPrint(F("Safe mode ready"));
 }
 
+// Puts the time, date and address for the clock screen in displayState
+static void clockUpdate() {
+    time_t now = time(nullptr);
+    if (now < 1600000000) { // Not synchronised yet
+        strlcpy(displayState.time, "--:--:--", sizeof(displayState.time));
+        displayState.date[0] = '\0';
+    } else {
+        now += appSettings.gmtOffset;
+        struct tm local;
+        gmtime_r(&now, &local);
+        strftime(displayState.time, sizeof(displayState.time), "%H:%M:%S", &local);
+        strftime(displayState.date, sizeof(displayState.date), "%d-%m-%Y", &local);
+    }
+    strlcpy(displayState.ipInfo, WiFi.localIP().toString().c_str(), sizeof(displayState.ipInfo));
+}
+
 void setup() {
     Serial.begin(115200);
     delay(100);
@@ -124,26 +140,13 @@ void setup() {
         displayShowMessage(F("Ready!"));
         delay(2000);
     }
+    if (!wifiFailsafeMode) {
+        clockUpdate();
+    }
     displayUpdate();
 
     logPrintf("Setup complete. IP: %s",
               (wifiFailsafeMode ? WiFi.softAPIP() : WiFi.localIP()).toString().c_str());
-}
-
-// Puts the time, date and address for the clock screen in displayState
-static void clockUpdate() {
-    time_t now = time(nullptr);
-    if (now < 1600000000) { // Not synchronised yet
-        strlcpy(displayState.time, "--:--:--", sizeof(displayState.time));
-        displayState.date[0] = '\0';
-    } else {
-        now += appSettings.gmtOffset;
-        struct tm local;
-        gmtime_r(&now, &local);
-        strftime(displayState.time, sizeof(displayState.time), "%H:%M:%S", &local);
-        strftime(displayState.date, sizeof(displayState.date), "%d-%m-%Y", &local);
-    }
-    strlcpy(displayState.ipInfo, WiFi.localIP().toString().c_str(), sizeof(displayState.ipInfo));
 }
 
 void loop() {

@@ -101,6 +101,19 @@ def test_update_with_invalid_json(shared_clock, body):
     assert shared_clock.running()
 
 
+def test_image_is_no_longer_reported_once_a_message_replaced_it(shared_clock):
+    upload(shared_clock)
+    shared_clock.get("/set?img=/image/photo.jpg")
+    assert shared_clock.get("/app.json").json()["img"] == "/image/photo.jpg"
+    shared_clock.post("/api/update", json={"line1": "Hello"})
+    assert shared_clock.get("/app.json").json()["img"] == ""
+
+
+def test_no_wrong_time_at_the_start(clock):
+    wait_until(lambda: shown_time(clock))
+    assert "[tft] text 00:00\n" not in clock.log()
+
+
 def test_clock_is_complete_again_after_an_image(shared_clock):
     upload(shared_clock)
     assert shared_clock.get("/set?img=/image/photo.jpg").text == "OK"

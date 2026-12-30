@@ -4,7 +4,7 @@ Base address: `http://smartclock.local` or the address on the display. There is 
 
 | Request | Function |
 |---|---|
-| `GET /app.json` | `{"theme":0,"brt":70,"img":"","gmtOffset":3600}` |
+| `GET /app.json` | `{"theme":0,"brt":70,"img":"","gmtOffset":3600}`. `img` is empty while the clock is shown. |
 | `GET /space.json` | Storage in bytes: `{"total":1024000,"free":1007616}` |
 | `GET /brt.json` | Brightness as text: `{"brt":"70"}` |
 | `GET /version.json` | `{"version":"2.2.4"}` |

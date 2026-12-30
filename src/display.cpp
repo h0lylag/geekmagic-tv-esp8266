@@ -96,9 +96,6 @@ void displayInit() {
     TJpgDec.setSwapBytes(true);
     TJpgDec.setCallback(drawJpegBlock);
 
-    displayState = {};
-    strlcpy(displayState.time, "00:00", sizeof(displayState.time));
-
     pinMode(PIN_BACKLIGHT, OUTPUT);
     analogWriteFreq(1000);
     analogWriteRange(1023);

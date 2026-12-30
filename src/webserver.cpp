@@ -74,7 +74,7 @@ static void handleAppJson() {
     JsonDocument doc;
     doc["theme"] = appSettings.theme;
     doc["brt"] = appSettings.brightness;
-    doc["img"] = displayState.imagePath;
+    doc["img"] = displayState.showImage ? displayState.imagePath : "";
     doc["gmtOffset"] = appSettings.gmtOffset;
     sendJson(doc);
 }
