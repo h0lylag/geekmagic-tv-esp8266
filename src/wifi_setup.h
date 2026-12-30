@@ -8,7 +8,7 @@ extern String apPassword;     // Password of that network, new at every start
 
 void setupWiFi();
 void monitorWiFi();
-void openConfigPortal();
+void openConfigPortal(); // Stop the web server first: the portal needs port 80. Ends with a restart.
 void connectToNetwork(const String &ssid, const String &password);
 void factoryReset(); // Erases the settings and the WiFi network, then restarts
 

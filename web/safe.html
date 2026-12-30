@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SmartClock safe mode</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 600px; margin: 0 auto; padding: 16px; color: #212529; }
+  button { font: inherit; min-height: 44px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Safe mode</h1>
+<p>The clock crashed several times in a row while starting, so it now runs only what is needed to repair it. Your settings are kept.</p>
+<p><a href="/update">Install other firmware</a></p>
+<p><a href="/log">Show the log</a></p>
+<form method="POST" action="/restart"><button>Try a normal start</button></form>
+<form method="POST" action="/factoryreset" onsubmit="return confirm('Erase all settings, images and the WiFi network, and restart the clock?')">
+  <p><button>Factory reset</button></p>
+</form>
+</main>
+</body>
+</html>

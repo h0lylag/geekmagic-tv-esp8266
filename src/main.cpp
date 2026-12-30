@@ -3,6 +3,7 @@
 #include "display.h"
 #include "logger.h"
 #include "settings.h"
+#include "startup.h"
 #include "storage.h"
 #include "webserver.h"
 #include "wifi_setup.h"
@@ -40,6 +41,7 @@ static void setupOTA() {
 
     ArduinoOTA.onEnd([]() {
         Serial.println(F("OTA Complete"));
+        startupFinished(); // ArduinoOTA restarts the clock
         displayShowMessage(F("Success!"));
     });
 
@@ -65,6 +67,18 @@ static void setupOTA() {
     Serial.println(F("OTA ready"));
 }
 
+// After repeated crashes: only what is needed to install other firmware. Leave new features out of here.
+static void setupSafeMode() {
+    logPrint(F("Too many crashes: starting in safe mode"));
+    displayInit();
+    setupWiFi();
+    webserverInitSafeMode();
+    if (!wifiFailsafeMode) {
+        displayShowSafeMode();
+    }
+    logPrint(F("Safe mode ready"));
+}
+
 void setup() {
     Serial.begin(115200);
     delay(100);
@@ -72,27 +86,22 @@ void setup() {
     loggerInit();
     logPrint(F("SmartClock starting, firmware " FIRMWARE_VERSION_STRING));
 
-    settingsInit();
-    bootCounterInit();       // Increment boot failure counter
-    powerCycleCounterInit(); // Increment power cycle counter
+    startupBegin();
+    settingsLoad();
 
-    // User-initiated factory reset: 5 quick power cycles. First, because those also count as failed starts.
-    if (powerCycleCounterCheckReset()) {
-        displayInit();
-        factoryReset();
+    // Only the user switches the power on. A crash must not count, or it would erase the settings and the WiFi network.
+    if (startedByPower) {
+        powerCycleCount();
+        if (powerCycleCheckReset()) {
+            displayInit();
+            factoryReset();
+        }
     }
 
-    // Too many starts in a row that did not finish: perhaps the settings are the cause
-    if (bootCounterCheckFailsafe()) {
-        logPrint(F("Boot failure threshold reached: resetting the settings"));
-        settingsReset(appSettings);
-        settingsSave(appSettings);
-        bootCounterReset();
-        delay(5000);
-        ESP.restart();
+    if (safeMode) {
+        setupSafeMode();
+        return;
     }
-
-    settingsLoad(appSettings);
 
     displayInit();
     currentBrightness = appSettings.brightness;
@@ -122,8 +131,6 @@ void setup() {
     }
     displayUpdate();
 
-    // Boot successful - reset failure counter
-    bootCounterReset();
     logPrintf("Setup complete. IP: %s",
               (wifiFailsafeMode ? WiFi.softAPIP() : WiFi.localIP()).toString().c_str());
 }
@@ -145,8 +152,15 @@ static void clockUpdate() {
 }
 
 void loop() {
+    startupLoop();
     powerCycleWindowCheck();
     monitorWiFi();
+
+    if (safeMode) {
+        webserverHandle();
+        yield();
+        return;
+    }
 
     ButtonPress buttonPress = buttonUpdate();
     if (buttonPress == BUTTON_SHORT) {

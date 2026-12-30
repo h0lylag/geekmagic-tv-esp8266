@@ -2,6 +2,7 @@
 
 import pytest
 from axe_playwright_python.sync_playwright import Axe
+from conftest import CRASH
 from playwright.sync_api import expect, sync_playwright
 
 JPEG = b"\xff\xd8\xff\xe0 not a real picture"
@@ -81,6 +82,23 @@ def test_factory_reset_asks_first(page, shared_clock):
     page.once("dialog", lambda dialog: dialog.dismiss())
     page.get_by_role("button", name="Factory reset").click()
     assert shared_clock.running()
+
+
+def test_safe_mode_page(new_clock, browser):
+    for _ in range(5):
+        new_clock.start(CRASH, ready="Reset reason")
+        new_clock.kill()
+    new_clock.start(CRASH, ready="Safe mode ready")
+    page = browser.new_page(viewport={"width": 375, "height": 812})
+    page.goto(new_clock.url)
+    result = Axe().run(page)
+    assert result.violations_count == 0, result.generate_report()
+    page.get_by_role("link", name="Install other firmware").click()
+    expect(page.get_by_label("Firmware file")).to_be_visible()
+    page.go_back()
+    page.get_by_role("button", name="Try a normal start").click()
+    assert new_clock.restarted_itself()
+    page.close()
 
 
 def test_update_page(page, shared_clock):

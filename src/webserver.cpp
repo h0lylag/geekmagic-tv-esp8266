@@ -1,29 +1,32 @@
 // The libraries first: display.h includes TFT_eSPI, which switches off names that they need (FS_NO_GLOBALS)
 #include <ArduinoJson.h>
-#include <ESP8266WebServer.h>
 #include <ESP8266WiFi.h>
 #include <LittleFS.h>
 
 #include "webserver.h"
 #include "config.h"
 #include "display.h"
+#include "firmware_check.h"
+#include "form_parser.h"
 #include "logger.h"
 #include "settings.h"
+#include "startup.h"
 #include "storage.h"
 #include "web_pages.h"
 #include "wifi_setup.h"
 
-static ESP8266WebServer server(WEB_SERVER_PORT);
+static WebServer server(WEB_SERVER_PORT);
 
 int currentBrightness = 70;
 int currentTheme = 0;
 char currentImage[DISPLAY_PATH_BUFFER_SIZE];
 
 static File uploadFile;
-static String uploadPath;       // File being uploaded; empty when the upload was refused
-static const char *uploadError; // Why the upload failed, or nullptr
-static String firmwareError;    // Why the firmware update failed; empty when it did not
-static bool firmwareReceived = false;
+static String uploadPath;             // File being uploaded; empty when the upload was refused
+static const char *uploadError;       // Why the upload failed, or nullptr
+static String firmwareError;          // Why the firmware update failed; empty when it did not
+static bool firmwareReceived = false; // A complete file came in; handleFirmwareDone installs it
+static FirmwareCheck firmwareCheck;
 
 static void sendText(int code, const String &text) {
     server.send(code, "text/plain", text);
@@ -55,7 +58,7 @@ static bool fromOtherSite() {
 }
 
 // Wraps a handler that changes something.
-static ESP8266WebServer::THandlerFunction protect(void (*handler)()) {
+static WebServer::THandlerFunction protect(void (*handler)()) {
     return [handler]() {
         if (fromOtherSite()) {
             sendText(403, F("Request from another website refused"));
@@ -82,8 +85,10 @@ static void handleAppJson() {
 }
 
 static void handleSpaceJson() {
-    FSInfo info;
-    LittleFS.info(info);
+    FSInfo info = {};
+    if (storageReady) {
+        LittleFS.info(info);
+    }
     JsonDocument doc;
     doc["total"] = info.totalBytes;
     doc["free"] = info.totalBytes - info.usedBytes;
@@ -119,7 +124,7 @@ static void handleSet() {
     if (server.hasArg("img") && server.arg("img").length() >= sizeof(currentImage)) {
         return sendText(400, F("img is too long"));
     }
-    if (server.arg("img").length() && !LittleFS.exists(server.arg("img"))) {
+    if (server.arg("img").length() && !(storageReady && LittleFS.exists(server.arg("img")))) {
         return sendText(404, F("img not found"));
     }
 
@@ -142,13 +147,12 @@ static void handleSet() {
     if (server.hasArg("img")) {
         strlcpy(currentImage, server.arg("img").c_str(), sizeof(currentImage));
         strlcpy(displayState.imagePath, currentImage, sizeof(displayState.imagePath));
-        strlcpy(appSettings.lastImage, currentImage, sizeof(appSettings.lastImage));
         displayState.showImage = currentImage[0] != '\0'; // Empty: back to the clock
         displayUpdate();
         updated = true;
     }
     if (updated) {
-        settingsSave(appSettings);
+        settingsSave();
     }
     if (server.arg("clear") == "image") {
         clearImageDirectory();
@@ -190,6 +194,9 @@ static void handleFileUpload() {
             path.length() >= sizeof(currentImage)) {
             return failUpload("only files in /image/ with a short name are accepted");
         }
+        if (!storageReady) {
+            return failUpload("the image storage does not work");
+        }
         uploadFile = LittleFS.open(path, "w");
         if (!uploadFile) {
             return failUpload("could not create the file");
@@ -222,7 +229,7 @@ static void handleUploadDone() {
 static void handleDelete() {
     if (!server.hasArg("file")) {
         sendText(400, F("Missing file parameter"));
-    } else if (LittleFS.remove(server.arg("file"))) {
+    } else if (storageReady && LittleFS.remove(server.arg("file"))) {
         sendText(200, F("Deleted"));
     } else {
         sendText(404, F("Not found"));
@@ -246,14 +253,15 @@ static void handleApiUpdate() {
 
 static void handleReconfigureWiFi() {
     sendText(200, F("The clock opens its setup network; the name and password are on the display."));
-    delay(100); // Give time for response to send
+    delay(100);    // Give time for response to send
+    server.stop(); // The portal has its own web server, and only one can use port 80
     openConfigPortal();
 }
 
 static void handleFactoryReset() {
     sendText(200, F("Factory reset: the clock erases everything and restarts."));
-    delay(100); // Give time for response to send
-    LittleFS.format();
+    delay(100);        // Give time for response to send
+    LittleFS.format(); // Also when it is not in use: damaged storage can be why the clock is in safe mode
     factoryReset();
 }
 
@@ -281,7 +289,11 @@ static void handleFirmwareUpload() {
         if (fromOtherSite()) {
             return failFirmware("request from another website");
         }
+        if (firmwareReceived) {
+            return; // A second file in the same request
+        }
         firmwareError = "";
+        firmwareCheck.begin();
         logPrintf("Firmware update: %s", upload.filename.c_str());
         displayShowMessage(F("OTA Update..."));
         uint32_t space = (ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000;
@@ -289,24 +301,35 @@ static void handleFirmwareUpload() {
             failFirmware(updaterError());
         }
     } else if (firmwareError.length()) {
-        return; // Refused or failed: skip the rest of the file
+        return; // Refused or failed: skip the rest
+    } else if (upload.status == UPLOAD_FILE_ABORTED) {
+        firmwareReceived = false;
+        failFirmware("connection lost");
+        displayShowMessage(F("OTA Failed!"));
+    } else if (firmwareReceived) {
+        return; // A second file in the same request
     } else if (upload.status == UPLOAD_FILE_WRITE) {
+        firmwareCheck.add(upload.buf, upload.currentSize);
         if (Update.write(upload.buf, upload.currentSize) != upload.currentSize) {
             failFirmware(updaterError());
         }
     } else if (upload.status == UPLOAD_FILE_END) {
-        if (Update.end(true)) {
-            firmwareReceived = true;
+        // The clock cannot start with damaged firmware
+        const char *error = firmwareCheck.error();
+        if (error) {
+            failFirmware(error);
         } else {
-            failFirmware(updaterError());
+            firmwareReceived = true;
         }
-    } else if (upload.status == UPLOAD_FILE_ABORTED) {
-        failFirmware("connection lost");
-        displayShowMessage(F("OTA Failed!"));
     }
 }
 
 static void handleFirmwareDone() {
+    // Only now, with the whole request received: Update.end makes this the firmware to install at the next start
+    if (firmwareReceived && !Update.end(true)) {
+        firmwareReceived = false;
+        failFirmware(updaterError());
+    }
     if (!firmwareReceived) {
         displayShowMessage(F("OTA Failed!"));
         sendText(400, String(F("FAIL: ")) + (firmwareError.length() ? firmwareError : String(F("no file received"))));
@@ -316,7 +339,7 @@ static void handleFirmwareDone() {
     displayShowMessage(F("Success!"));
     sendText(200, F("OK - Rebooting..."));
     delay(1000);
-    ESP.restart();
+    restartClock();
 }
 
 static void handleLog() {
@@ -348,6 +371,16 @@ static void handleWiFiConnect() {
     connectToNetwork(ssid, server.arg("password"));
 }
 
+static void handleSafeModePage() {
+    server.send_P(200, "text/html", SAFE_HTML);
+}
+
+static void handleRestart() {
+    sendText(200, F("The clock restarts."));
+    delay(100); // Give time for response to send
+    restartClock();
+}
+
 static void handleRoot() {
     server.send_P(200, "text/html", INDEX_HTML);
 }
@@ -358,15 +391,30 @@ static void handlePostOnly() {
     sendText(405, F("Use POST"));
 }
 
-void webserverInit() {
+// What is also there in safe mode
+static void startServer() {
     server.collectHeaders("Origin", "Referer");
+    server.on("/version.json", HTTP_GET, handleVersionJson);
+    server.on("/log", HTTP_GET, handleLog);
+    server.on("/update", HTTP_GET, handleUpdatePage);
+    server.on("/update", HTTP_POST, protect(handleFirmwareDone), handleFirmwareUpload);
+    server.on("/factoryreset", HTTP_GET, handlePostOnly);
+    server.on("/factoryreset", HTTP_POST, protect(handleFactoryReset));
+    server.begin();
+    Serial.println(F("Web server started"));
+}
 
+void webserverInitSafeMode() {
+    server.on("/", HTTP_GET, handleSafeModePage);
+    server.on("/restart", HTTP_POST, protect(handleRestart));
+    startServer();
+}
+
+void webserverInit() {
     server.on("/", HTTP_GET, handleRoot);
     server.on("/app.json", HTTP_GET, handleAppJson);
     server.on("/space.json", HTTP_GET, handleSpaceJson);
     server.on("/brt.json", HTTP_GET, handleBrtJson);
-    server.on("/version.json", HTTP_GET, handleVersionJson);
-    server.on("/log", HTTP_GET, handleLog);
     server.on("/scan", HTTP_GET, handleWiFiScan);
 
     // GeekMagic API: these change something, but the integration sends them as GET.
@@ -375,18 +423,13 @@ void webserverInit() {
     server.on("/doUpload", HTTP_POST, protect(handleUploadDone), handleFileUpload);
 
     server.on("/api/update", HTTP_POST, protect(handleApiUpdate));
-    for (const char *path : {"/reconfigurewifi", "/factoryreset", "/connect"}) {
+    for (const char *path : {"/reconfigurewifi", "/connect"}) {
         server.on(path, HTTP_GET, handlePostOnly);
     }
     server.on("/reconfigurewifi", HTTP_POST, protect(handleReconfigureWiFi));
-    server.on("/factoryreset", HTTP_POST, protect(handleFactoryReset));
     server.on("/connect", HTTP_POST, protect(handleWiFiConnect));
 
-    server.on("/update", HTTP_GET, handleUpdatePage);
-    server.on("/update", HTTP_POST, protect(handleFirmwareDone), handleFirmwareUpload);
-
-    server.begin();
-    Serial.println(F("Web server started"));
+    startServer();
 }
 
 void webserverHandle() {

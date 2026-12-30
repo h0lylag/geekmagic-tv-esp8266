@@ -7,6 +7,7 @@
 #include "display.h"
 #include "logger.h"
 #include "settings.h"
+#include "startup.h"
 
 bool wifiFailsafeMode = false;
 String apPassword = "";
@@ -22,6 +23,23 @@ static String generateRandomPassword(int length) {
         password += (char)('0' + ESP.random() % 10);
     }
     return password;
+}
+
+// The portal of WiFiManager has a firmware page of its own, which would install a damaged file. Ours is at /update.
+static void blockPortalUpdate() {
+    for (const char *path : {"/update", "/u"}) {
+        wifiManager.server->on(path, []() {
+            wifiManager.server->send(404, "text/plain", F("Update the firmware on the page of the clock itself"));
+        });
+    }
+}
+
+static void preparePortal() {
+    const char *menu[] = {"wifi", "info", "exit"};
+    wifiManager.setMenu(menu, 3);
+    wifiManager.setShowInfoUpdate(false);
+    wifiManager.setWebServerCallback(blockPortalUpdate);
+    wifiManager.setConfigPortalTimeout(WIFI_TIMEOUT);
 }
 
 static bool tryConnectWiFi(int maxAttempts) {
@@ -111,10 +129,14 @@ void setupWiFi() {
     if (tryConnectWiFi(WIFI_RETRY_ATTEMPTS)) {
         return;
     }
+    if (safeMode) { // The portal cannot install firmware; the clock's own network can
+        startFailsafeAP();
+        return;
+    }
 
     Serial.printf("WiFi connection failed - starting the config portal (timeout: %d seconds)\n", WIFI_TIMEOUT);
     displayShowAPScreen(WIFI_AP_NAME, apPassword.c_str(), "192.168.4.1");
-    wifiManager.setConfigPortalTimeout(WIFI_TIMEOUT);
+    preparePortal();
     if (!wifiManager.autoConnect(WIFI_AP_NAME, apPassword.c_str())) {
         startFailsafeAP();
         return;
@@ -134,7 +156,10 @@ void monitorWiFi() {
         }
         Serial.println(F("Failsafe mode: attempting WiFi reconnection..."));
         if (tryConnectWiFi(2)) {
-            ESP.restart(); // Starts the services that need a connection
+            if (safeMode) {
+                ESP.restart(); // Stays in safe mode
+            }
+            restartClock(); // Starts the services that need a connection
         }
         startFailsafeAP(); // Trying to connect switched it off
         return;
@@ -146,6 +171,8 @@ void monitorWiFi() {
             Serial.println(F("WiFi connection lost - attempting reconnection"));
             if (!tryConnectWiFi(3)) {
                 startFailsafeAP();
+            } else if (safeMode) {
+                displayShowSafeMode();
             }
         }
     }
@@ -153,10 +180,10 @@ void monitorWiFi() {
 
 void openConfigPortal() {
     displayShowAPScreen(WIFI_AP_NAME, apPassword.c_str(), "192.168.4.1");
-    wifiManager.setConfigPortalTimeout(WIFI_TIMEOUT);
+    preparePortal();
     wifiManager.startConfigPortal(WIFI_AP_NAME, apPassword.c_str());
     // Connected, or nobody used the portal: start again with the saved network
-    ESP.restart();
+    restartClock();
 }
 
 void connectToNetwork(const String &ssid, const String &password) {
@@ -178,7 +205,7 @@ void connectToNetwork(const String &ssid, const String &password) {
     }
     if (WiFi.status() == WL_CONNECTED) {
         delay(1000);
-        ESP.restart();
+        restartClock();
     }
 
     logPrintf("Failed to connect to %s", ssid.c_str());
@@ -187,7 +214,7 @@ void connectToNetwork(const String &ssid, const String &password) {
     } else {
         WiFi.begin(oldSsid.c_str(), oldPassword.c_str(), 0, nullptr, false); // Save the old network again
         delay(100);
-        ESP.restart();
+        restartClock();
     }
 }
 
@@ -203,12 +230,10 @@ void factoryReset() {
     ESP.eraseConfig();
     delay(100);
 
-    settingsReset(appSettings);
-    settingsSave(appSettings);
-    bootCounterReset();
-    powerCycleCounterReset();
+    settingsReset();
+    settingsSave();
 
     Serial.println(F("Factory reset complete. Restarting..."));
     delay(3000);
-    ESP.restart();
+    restartClock();
 }

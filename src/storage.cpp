@@ -3,10 +3,14 @@
 
 #include "storage.h"
 #include "config.h"
-#include "display.h"
 #include "logger.h"
 
+bool storageReady = false;
+
 void clearImageDirectory() {
+    if (!storageReady) {
+        return;
+    }
     Dir dir = LittleFS.openDir(IMAGE_DIR);
     int filesDeleted = 0;
     while (dir.next()) {
@@ -21,13 +25,10 @@ void clearImageDirectory() {
 }
 
 void storageInit() {
-    if (!LittleFS.begin()) {
-        Serial.println(F("LittleFS mount failed. Formatting LittleFS..."));
-        displayShowMessage(F("Formatting FS..."));
-        LittleFS.format();
-        Serial.println(F("LittleFS formatted. Restarting..."));
-        delay(3000);
-        ESP.restart();
+    storageReady = LittleFS.begin(); // Formats the storage when it cannot be read
+    if (!storageReady) {
+        logPrint(F("The image storage does not work: continuing without images"));
+        return;
     }
 
     if (!LittleFS.exists(IMAGE_DIR)) {

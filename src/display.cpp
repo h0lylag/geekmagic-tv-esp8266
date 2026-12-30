@@ -1,3 +1,6 @@
+// The libraries first: display.h includes TFT_eSPI, which switches off names that they need (FS_NO_GLOBALS)
+#include <ESP8266WiFi.h>
+
 #include "display.h"
 #include "config.h"
 #include "logger.h"
@@ -533,6 +536,10 @@ void displayShowAPScreen(const char *ssid, const char *password, const char *ip)
     strncpy(displayState.ipInfo, ip, sizeof(displayState.ipInfo));
     displayState.ipInfo[sizeof(displayState.ipInfo) - 1] = '\0'; // Ensure null-termination
     displayUpdate();
+}
+
+void displayShowSafeMode() {
+    displayShowMessage("Safe mode\n" + WiFi.localIP().toString());
 }
 
 void displayCycleNextPage() {

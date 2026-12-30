@@ -8,6 +8,7 @@ extern int currentTheme;
 extern char currentImage[DISPLAY_PATH_BUFFER_SIZE];
 
 void webserverInit();
+void webserverInitSafeMode();
 void webserverHandle();
 
 #endif

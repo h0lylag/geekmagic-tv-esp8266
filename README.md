@@ -25,7 +25,7 @@ Open `http://smartclock.local` or the address on the display. The page sets brig
 
 ### Update
 
-Download the `.bin` file of a [release](https://github.com/bvweerd/geekmagic-tv-esp8266/releases), open **Firmware update** on the page of the clock and upload it. Settings are kept.
+Download the `.bin` file of a [release](https://github.com/bvweerd/geekmagic-tv-esp8266/releases), open **Firmware update** on the page of the clock and upload it. Settings are kept. A damaged or incomplete file is refused. Going back to version 2.2.4 or older resets brightness and timezone.
 
 Scripts written for version 2.2.4 or older: see [Changed since 2.2.4](API.md#changed-since-224).
 
@@ -36,9 +36,10 @@ Scripts written for version 2.2.4 or older: see [Changed since 2.2.4](API.md#cha
 | WiFi is unavailable | After five attempts the clock opens `SmartClock-Setup`. It keeps the saved network and tries it again every five minutes, unless someone is connected to `SmartClock-Setup`. |
 | Wrong WiFi network or password | Connect to `SmartClock-Setup` and choose the network again. |
 | The page cannot be reached | Switch the power on and off five times, each time within ten seconds of switching it on. This erases all settings and the WiFi network. |
-| The clock keeps restarting | After five failed starts it resets brightness, timezone and image by itself. If that does not help, flash it over UART. |
+| The clock shows "Safe mode" | It crashed five times in a row within a minute of starting. Settings are kept. Open the address on the display to install other firmware or to try a normal start. Switching the power off and on also tries a normal start. If the clock cannot even reach safe mode, flash it over UART. |
 | `smartclock.local` is not found | Use the address at the top of the display. |
 | The time shows `--:--:--` | The clock has not reached `pool.ntp.org` yet. |
+| "the image storage does not work" | The part of the flash memory for images is broken or worn out. The clock goes on without images. |
 | An image does not show | Save it again as baseline (not progressive) JPEG, 240 x 240. |
 
 ## Development

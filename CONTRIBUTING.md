@@ -25,7 +25,9 @@ pio run && test/host/build.sh
 pytest test
 ```
 
-The emulator has no radio, display, button or flash timing. Try changes to WiFi, display, button and updates on a clock as well.
+`Clock` in `test/conftest.py` runs one clock. It can crash it, cut the power during a write, take away WiFi or the image storage, and read the flash memory and the firmware that the boot loader would install. The clock runs five times faster than normal; `start(speed=...)` changes that. `test/host/host.cpp` imitates those parts of the chip, `test/host/patch_core.py` corrects the emulator.
+
+The emulator has no radio, display, button or flash timing, and never runs the installed firmware. Try changes to WiFi, display, button and updates on a clock as well.
 
 CI also checks `clang-format --dry-run --Werror src/*.cpp src/*.h` and `ruff`.
 
@@ -36,9 +38,12 @@ CI also checks `clang-format --dry-run --Werror src/*.cpp src/*.h` and `ruff`.
 | `src/main.cpp` | Start sequence and main loop |
 | `src/wifi_setup.cpp` | Connecting, the clock's own network, factory reset |
 | `src/webserver.cpp` | HTTP API and firmware upload |
+| `src/form_parser.cpp` | Receives uploads; replaces a part of the web server library that hangs when a connection is lost |
 | `web/*.html` | The pages; `scripts/embed_web.py` puts them in the firmware |
 | `src/display.cpp` | Clock, message, image and setup screens |
-| `src/settings.cpp` | Settings and restart counters in EEPROM |
+| `src/settings.cpp` | Settings and the power cycle counter, in two flash sectors |
+| `src/startup.cpp` | Crash counter and safe mode |
+| `src/firmware_check.cpp` | Checks an uploaded firmware file |
 | `src/storage.cpp` | File system for images |
 | `src/config.h` | Pins, times and limits |
 
@@ -46,7 +51,9 @@ Hardware: ESP8266 (built as NodeMCU v2), ST7789V 240 x 240. MOSI 13, SCLK 14, DC
 
 ## Rules
 
-- Changing `struct Settings`? Increase `FIRMWARE_VERSION` in `src/settings.h`. The settings of existing clocks are then reset, so say so in the release notes.
+- A new setting: add it with its default to `struct Settings`, and to `toJson()` and `fromJson()` in `src/settings.cpp`. Existing clocks keep their other settings.
+- Restart with `restartClock()`, not `ESP.restart()`: that counts as a crash, and five in a row lead to safe mode.
+- Keep new features out of `setupSafeMode()` and everything before it in `setup()`, so that a clock on which they crash can still be repaired without UART.
 - The endpoints that geekmagic-hacs uses must keep working as `GET` and without a login: `/app.json`, `/space.json`, `/brt.json`, `/set`, `/delete`, and `POST /doUpload`.
 - A handler that changes something is registered with `protect()`; upload callbacks check `fromOtherSite()` before writing.
 - About 80 KB of RAM: keep texts in flash (`F()`, `PROGMEM`).

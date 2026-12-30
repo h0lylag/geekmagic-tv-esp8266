@@ -67,7 +67,7 @@ jobs:
           pip install clang-format==23.1.8 ruff==0.17.8
           ruff check scripts test
           ruff format --check scripts test
-          clang-format --dry-run --Werror src/*.cpp src/*.h test/host/stubs/*.h
+          clang-format --dry-run --Werror src/*.cpp src/*.h test/host/stubs/*.h test/host/host.cpp
 
       - name: Install test tools
         run: |
@@ -78,7 +78,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: test/host/build/core
-          key: host-core-${{ hashFiles('test/host/build.sh') }}
+          key: host-core-${{ hashFiles('test/host/build.sh', 'test/host/patch_core.py') }}
 
       - name: Build the firmware for Linux
         run: |

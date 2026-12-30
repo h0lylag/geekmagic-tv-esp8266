@@ -1,12 +1,21 @@
+import binascii
 import re
 import socket
+import struct
+import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
-from conftest import wait_until
+import requests
+from conftest import CRASH, POWER_ON, RESET_BUTTON, RESTART, SETTINGS_SECTORS, WATCHDOG, wait_until
+from firmware_file import crc32_msb, make_firmware
 
 JPEG = b"\xff\xd8\xff\xe0 not a real picture"
-FIRMWARE = b"\xe9\x01\x02\x40" + b"\x00" * 5000
+FIRMWARE = make_firmware()
+REAL_FIRMWARE = Path(__file__).parent.parent / ".pio/build/nodemcuv2/firmware.bin"
+ESPOTA = Path(__file__).parent / "host/build/core/tools/espota.py"  # What "pio run -e ota -t upload" uses
 OTHER_SITE = {"Origin": "http://evil.example", "Referer": "http://evil.example/page"}
 
 
@@ -180,6 +189,68 @@ def test_update_with_something_else_than_firmware(shared_clock):
     assert shared_clock.running()
 
 
+def install(clock, content):
+    return clock.post("/update", files={"update": ("firmware.bin", content)})
+
+
+def test_update_installs_exactly_the_uploaded_file(clock):
+    assert install(clock, FIRMWARE).text == "OK - Rebooting..."
+    assert clock.restarted_itself()
+    assert clock.installed_firmware() == FIRMWARE
+
+
+@pytest.mark.skipif(not REAL_FIRMWARE.exists(), reason="run pio run first")
+def test_update_with_the_real_firmware(clock):
+    content = REAL_FIRMWARE.read_bytes()
+    damaged = bytearray(content)
+    damaged[len(content) // 2] ^= 1
+    for wrong in (content[:-1], content[: len(content) // 2], content + b"\0", bytes(damaged)):
+        assert install(clock, wrong).status_code == 400
+    assert install(clock, content).text == "OK - Rebooting..."
+    assert clock.restarted_itself()
+    assert clock.installed_firmware() == content
+
+
+def changed(content, position):
+    content = bytearray(content)
+    content[position] ^= 0x10
+    return bytes(content)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        FIRMWARE[:-1],
+        FIRMWARE[: len(FIRMWARE) // 2],
+        FIRMWARE[:4116],
+        FIRMWARE[:100],
+        FIRMWARE + b"\0",
+        FIRMWARE + FIRMWARE,  # What 2.2.4 made of an interrupted and a complete upload
+        changed(FIRMWARE, 1),
+        changed(FIRMWARE, 4111),
+        changed(FIRMWARE, 4112),
+        changed(FIRMWARE, 4119),
+        changed(FIRMWARE, 4120),
+        changed(FIRMWARE, len(FIRMWARE) - 1),
+        b"\xe9\x01\x02\x40" + b"\0" * 5000,
+    ],
+    ids=lambda content: f"{len(content)} bytes",
+)
+def test_damaged_firmware_is_refused(shared_clock, content):
+    response = install(shared_clock, content)
+    assert response.status_code == 400
+    assert "damaged or incomplete" in response.text
+    assert shared_clock.running()
+    assert shared_clock.installed_firmware() is None
+
+
+def test_two_files_in_one_update(clock):
+    files = [("update", ("firmware.bin", FIRMWARE)), ("update", ("other.bin", b"\xe9" * 9000))]
+    assert clock.post("/update", files=files).status_code == 200
+    assert clock.restarted_itself()
+    assert clock.installed_firmware() == FIRMWARE
+
+
 def test_update_after_an_interrupted_update(clock):
     with socket.create_connection(("127.0.0.1", clock.port)) as connection:
         connection.sendall(
@@ -188,8 +259,361 @@ def test_update_after_an_interrupted_update(clock):
             b"Content-Type: application/octet-stream\r\n\r\n" + FIRMWARE
         )
     wait_until(lambda: "connection lost" in clock.log())
-    assert clock.post("/update", files={"update": ("firmware.bin", FIRMWARE)}).text == "OK - Rebooting..."
+    assert clock.installed_firmware() is None
+    assert install(clock, FIRMWARE).text == "OK - Rebooting..."
     assert clock.restarted_itself()
+    assert clock.installed_firmware() == FIRMWARE
+
+
+def file_part(field, content):
+    return (
+        f'--XX\r\nContent-Disposition: form-data; name="{field}"; filename="first.bin"\r\nContent-Type: application/octet-stream\r\n\r\n'
+    ).encode() + content
+
+
+def send_part_of_upload(clock, path, body):
+    """Returns the connection, on which the rest never comes."""
+    connection = socket.create_connection(("127.0.0.1", clock.port))
+    headers = f"POST {path} HTTP/1.1\r\nHost: clock\r\nContent-Type: multipart/form-data; boundary=XX\r\nContent-Length: 100000\r\n\r\n"
+    connection.sendall(headers.encode() + body)
+    return connection
+
+
+CUT_OFF = {
+    "before the first part": b"",
+    "in the first line": b"--X",
+    "in the headers": b"--XX\r\nContent-Disposition: form-",
+    "in the file": file_part("update", FIRMWARE[:9000]),
+    "in the last line": file_part("update", FIRMWARE) + b"\r\n--X",
+    "after the last line": file_part("update", FIRMWARE) + b"\r\n--XX",
+    "between two parts": file_part("update", FIRMWARE) + b"\r\n--XX\r\n",
+    "in a field": file_part("update", FIRMWARE) + b'\r\n--XX\r\nContent-Disposition: form-data; name="a"\r\n\r\ntext\r\n',
+}
+
+
+@pytest.mark.parametrize("silent", [False, True], ids=["closed", "silent"])
+@pytest.mark.parametrize("body", CUT_OFF.values(), ids=CUT_OFF.keys())
+def test_upload_cut_off_anywhere(clock, body, silent):
+    """The clock keeps working, forgets the file, and installs the next one."""
+    connection = send_part_of_upload(clock, "/update", body)
+    if not silent:
+        connection.close()
+    with connection:
+        assert clock.get("/version.json").status_code == 200
+    assert clock.installed_firmware() is None
+    other = make_firmware(24000)
+    assert install(clock, other).text == "OK - Rebooting..."
+    assert clock.restarted_itself()
+    assert clock.installed_firmware() == other
+
+
+def test_image_upload_cut_off_between_two_parts(clock):
+    send_part_of_upload(clock, "/doUpload", file_part("file", JPEG) + b"\r\n--XX\r\n").close()
+    wait_until(lambda: "Upload failed: connection lost" in clock.log())
+    assert clock.get("/delete?file=/image/first.bin").status_code == 404
+    assert upload(clock).text == "OK"
+
+
+def test_form_with_fields_and_a_file(shared_clock):
+    """The order of the parts does not matter, and a file may contain almost the end of a part."""
+    content = b"\r\n--X\r\r\n--\r\n" * 300
+    fields = {"text": "one\r\ntwo", "other": ""}
+    assert shared_clock.post("/doUpload", data=fields, files={"file": ("mixed.jpg", content)}).text == "OK"
+    assert f"Uploaded /image/mixed.jpg ({len(content)} bytes)" in shared_clock.log()
+    assert shared_clock.get("/delete?file=/image/mixed.jpg").status_code == 200
+
+
+@pytest.mark.parametrize("end", [b"\r\n", b""])
+@pytest.mark.parametrize("field_last", [False, True])
+def test_form_as_other_programs_send_it(shared_clock, field_last, end):
+    """aiohttp, and so Home Assistant, sends Content-Type first. Not everything ends with a line break."""
+    file = b'--XX\r\nContent-Type: image/jpeg\r\nContent-Disposition: form-data; name="file"; filename="ha.jpg"\r\n\r\n' + JPEG
+    field = b'--XX\r\nContent-Disposition: form-data; name="a"\r\n\r\ntext'
+    parts = [file, field] if field_last else [field, file]
+    body = b"\r\n".join([*parts, b"--XX--"]) + end
+    assert shared_clock.post("/doUpload", data=body, headers={"Content-Type": "multipart/form-data; boundary=XX"}).text == "OK"
+    assert f"Uploaded /image/ha.jpg ({len(JPEG)} bytes)" in shared_clock.log()
+    assert shared_clock.get("/delete?file=/image/ha.jpg").status_code == 200
+
+
+def test_form_with_too_many_fields(shared_clock):
+    with pytest.raises(requests.ConnectionError):
+        shared_clock.post("/doUpload", files={f"field{i}": (None, "x") for i in range(40)})
+    assert upload(shared_clock).text == "OK"
+
+
+# ---------- updates over port 8266 ----------
+
+
+def install_over_wifi(clock, file, password="admin"):
+    command = [sys.executable, ESPOTA, "-i", "127.0.0.1", "-p", str(clock.port_shift + 8266), "-a", password, "-f", file]
+    return subprocess.run(command, check=False, capture_output=True, text=True, timeout=60)
+
+
+def test_update_over_wifi(clock, tmp_path):
+    file = tmp_path / "new.bin"
+    file.write_bytes(FIRMWARE)
+    assert "Authentication Failed" in install_over_wifi(clock, file, password="wrong").stderr
+    assert clock.running() and clock.installed_firmware() is None
+
+    result = install_over_wifi(clock, file)
+    assert result.returncode == 0, result.stderr + clock.log()
+    assert clock.restarted_itself()
+    assert clock.installed_firmware() == FIRMWARE
+    # The restart does not count as a crash
+    clock.start(RESTART)
+    assert "unfinished starts: 0" in clock.log()
+
+
+# ---------- crashes and safe mode ----------
+
+
+def crash_at_start(clock, times, reason=CRASH):
+    for _ in range(times):
+        clock.start(reason, ready="Reset reason")
+        clock.kill()
+
+
+@pytest.mark.parametrize("reason", [CRASH, WATCHDOG, RESTART])
+def test_repeated_crashes_lead_to_safe_mode_and_keep_the_settings(clock, reason):
+    clock.get("/set?brt=20&gmt=-28800")
+    clock.kill()
+    crash_at_start(clock, 4, reason)
+    clock.start(reason, ready="Safe mode ready")
+    assert "Safe mode" in clock.screen()
+    assert "eraseConfig" not in clock.log()
+    assert "Safe mode" in clock.get("/").text
+    assert clock.get("/version.json").json() == {"version": "dev"}
+    assert "safe mode" in clock.get("/log").text
+    assert clock.get("/set?brt=1").status_code == 404
+
+    # Other firmware can be installed, and starts normally
+    assert install(clock, FIRMWARE[:-1]).status_code == 400
+    assert install(clock, FIRMWARE).text == "OK - Rebooting..."
+    assert clock.restarted_itself()
+    assert clock.installed_firmware() == FIRMWARE
+    clock.start(RESTART)
+    settings = clock.get("/app.json").json()
+    assert (settings["brt"], settings["gmtOffset"]) == (20, -28800)
+
+
+def test_crash_after_the_setup_counts_too(clock):
+    for _ in range(4):
+        clock.kill()
+        clock.start(CRASH)
+    clock.kill()
+    clock.start(CRASH, ready="Safe mode ready")
+
+
+def test_crashes_after_a_minute_do_not_count(clock):
+    for _ in range(4):
+        clock.kill()
+        clock.start(CRASH)
+    before = clock.read_file("rtc.bin")
+    wait_until(lambda: clock.read_file("rtc.bin") != before, 30)
+    clock.kill()
+    clock.start(CRASH)
+
+
+def test_leaving_safe_mode(new_clock):
+    clock = new_clock
+    crash_at_start(clock, 1, POWER_ON)
+    crash_at_start(clock, 4)
+    clock.start(CRASH, ready="Safe mode ready")
+    assert clock.post("/restart", headers=OTHER_SITE).status_code == 403
+    assert clock.post("/restart").status_code == 200
+    assert clock.restarted_itself()
+    clock.start(RESTART)
+
+    clock.kill()
+    crash_at_start(clock, 4)
+    clock.start(CRASH, ready="Safe mode ready")
+    clock.kill()
+    clock.start(POWER_ON)
+
+
+def test_reset_button_leaves_safe_mode(new_clock):
+    clock = new_clock
+    crash_at_start(clock, 1, POWER_ON)
+    crash_at_start(clock, 4)
+    clock.start(CRASH, ready="Safe mode ready")
+    clock.kill()
+    clock.start(RESET_BUTTON)
+    assert "unfinished starts: 0" in clock.log()
+
+
+@pytest.mark.parametrize("storage_works", [True, False])
+def test_factory_reset_in_safe_mode_erases_the_storage(clock, storage_works):
+    clock.get("/set?brt=20")
+    upload(clock)
+    clock.stop()  # Saves the image; kill() does not
+    crash_at_start(clock, 5)
+    clock.storage(storage_works)
+    clock.start(CRASH, ready="Safe mode ready")
+    assert clock.post("/factoryreset").status_code == 200
+    assert clock.restarted_itself()
+    clock.start(RESTART)
+    if storage_works:  # A normal start erases the images, and says how many
+        assert "Cleared 0 files" in clock.log()
+    assert clock.get("/app.json").json()["brt"] == 70
+
+
+def test_safe_mode_without_wifi(new_clock):
+    clock = new_clock
+    clock.wifi(False)
+    crash_at_start(clock, 1, POWER_ON)
+    crash_at_start(clock, 4)
+    clock.start(CRASH, ready="Safe mode ready", speed=50)
+    assert "SmartClock-Setup" in clock.screen()
+    assert "[wifimanager] portal" not in clock.log()
+    assert "Safe mode" in clock.get("/").text
+    clock.wifi(True)
+    assert clock.restarted_itself()
+    clock.start(RESTART, ready="Safe mode ready")
+    assert "SmartClock-Setup" not in clock.screen()
+
+
+# ---------- WiFi ----------
+
+
+def test_setup_portal_can_be_reached(new_clock):
+    clock = new_clock.start(speed=20)  # The portal stays open for three minutes
+    assert clock.post("/reconfigurewifi").status_code == 200
+    wait_until(lambda: "[wifimanager] portal" in clock.log())
+    assert clock.get("/").text == "portal"
+    # Its own firmware page does not check the file
+    assert clock.get("/update").status_code == 404
+    assert clock.post("/u").status_code == 404
+    assert clock.restarted_itself()
+
+
+def test_start_without_wifi(new_clock):
+    clock = new_clock
+    clock.wifi(False)
+    clock.start(speed=50)
+    assert "[wifimanager] portal" in clock.log()
+    assert "SmartClock-Setup" in clock.screen()
+    assert clock.get("/version.json").status_code == 200  # On its own network
+    clock.wifi(True)
+    assert clock.restarted_itself()
+
+
+def test_wifi_lost_and_back(new_clock):
+    clock = new_clock.start(speed=20)
+    clock.wifi(False)
+    wait_until(lambda: "SmartClock-Setup" in clock.screen(), 30)
+    clock.wifi(True)
+    assert clock.restarted_itself()
+    clock.start(RESTART)
+    assert "unfinished starts: 0" in clock.log()
+
+
+# ---------- broken storage ----------
+
+
+def test_clock_runs_without_storage(new_clock):
+    clock = new_clock
+    clock.storage(False)
+    clock.start()
+    assert_time(clock, 3600)
+    assert clock.get("/space.json").json() == {"total": 0, "free": 0}
+    response = upload(clock)
+    assert (response.status_code, response.text) == (400, "the image storage does not work")
+    assert clock.get("/set?img=/image/photo.jpg").status_code == 404
+    assert clock.get("/delete?file=/image/photo.jpg").status_code == 404
+    assert clock.get("/set?clear=image").text == "OK"
+    assert clock.get("/set?brt=30").text == "OK"
+    clock.restart()
+    assert clock.get("/app.json").json()["brt"] == 30
+
+
+# ---------- saved settings ----------
+
+
+def old_settings(brightness=35, theme=2, offset=-28800):
+    """As firmware 2.2.4 stored them."""
+    data = struct.pack("<HHii64sii", 2, 0, brightness, theme, b"/image/a.jpg", offset, 1)
+    return struct.pack("<H", 0xCAFE) + data + struct.pack("<I", binascii.crc32(data))
+
+
+def test_settings_of_older_firmware_are_kept(new_clock):
+    clock = new_clock
+    clock.write_flash(SETTINGS_SECTORS[0], old_settings())
+    clock.start()
+    assert clock.get("/app.json").json() == {"theme": 2, "brt": 35, "img": "", "gmtOffset": -28800}
+    clock.get("/set?brt=36")
+    clock.restart()
+    assert clock.get("/app.json").json() == {"theme": 2, "brt": 36, "img": "", "gmtOffset": -28800}
+
+
+def test_damaged_settings_of_older_firmware(new_clock):
+    new_clock.write_flash(SETTINGS_SECTORS[0], changed(old_settings(), 6))
+    new_clock.start()
+    assert new_clock.get("/app.json").json()["brt"] == 70
+
+
+def record(text, sequence=1):
+    """As src/settings.cpp stores them."""
+    body = struct.pack("<II", sequence, len(text)) + text
+    return struct.pack("<III", 0x5E771265, sequence, len(text)) + struct.pack("<I", crc32_msb(body)) + text
+
+
+def test_settings_of_newer_or_older_versions(new_clock):
+    """A missing setting gets its default, one that is out of range too, and an unknown one does no harm."""
+    clock = new_clock
+    clock.write_flash(SETTINGS_SECTORS[1], record(b'{"brightness":12,"gmtOffset":999999,"later":"x"}'))
+    clock.start()
+    assert clock.get("/app.json").json() == {"theme": 0, "brt": 12, "img": "", "gmtOffset": 3600}
+
+
+def test_the_newest_settings_are_used_unless_they_are_damaged(new_clock):
+    clock = new_clock
+    newest = record(b'{"brightness":13}', sequence=8)
+    clock.write_flash(SETTINGS_SECTORS[0], newest)
+    clock.write_flash(SETTINGS_SECTORS[1], record(b'{"brightness":12}', sequence=7))
+    clock.start(ready="Reset reason")
+    wait_until(lambda: "Brightness: 13%" in clock.log())
+    clock.kill()
+    clock.write_flash(SETTINGS_SECTORS[0], changed(newest, 20))
+    clock.write_flash(SETTINGS_SECTORS[1], record(b'{"brightness":12}', sequence=7))
+    clock.start()
+    assert clock.get("/app.json").json()["brt"] == 12
+
+
+@pytest.mark.parametrize("old", [False, True], ids=["current", "from 2.2.4"])
+@pytest.mark.parametrize("power_cut", range(1, 9))
+def test_power_cut_while_saving(new_clock, power_cut, old):
+    """At every erase and every write of a start and of a new setting, the settings are the old or the new ones."""
+    clock = new_clock
+    if old:
+        clock.write_flash(SETTINGS_SECTORS[0], old_settings(brightness=20))
+    else:
+        clock.write_flash(SETTINGS_SECTORS[0], record(b'{"brightness":20,"theme":2,"gmtOffset":-28800}'))
+    clock.start(ready=None, power_cut=power_cut)
+    wait_until(lambda: not clock.running() or "Setup complete" in clock.log(), 30)
+    if clock.running():
+        try:
+            clock.get("/set?brt=21")
+            clock.get("/set?brt=22")
+        except requests.ConnectionError:
+            pass
+        wait_until(lambda: not clock.running())
+    assert clock.process.returncode == 99
+    clock.start()
+    settings = clock.get("/app.json").json()
+    assert settings["brt"] in (20, 21, 22)
+    assert (settings["theme"], settings["gmtOffset"]) == (2, -28800)
+
+
+def test_settings_are_written_only_when_they_change(clock):
+    wait_until(lambda: b'"powerCycles":0' in clock.settings())
+    before = clock.settings()
+    clock.get("/set?brt=70")
+    upload(clock)
+    clock.get("/set?img=/image/photo.jpg")
+    assert clock.settings() == before
+    clock.get("/set?brt=71")
+    assert clock.settings() != before
 
 
 # ---------- reset ----------
@@ -204,17 +628,21 @@ def test_factory_reset(clock):
     assert clock.get("/app.json").json()["brt"] == 70
 
 
-def test_five_quick_power_cycles_reset_the_settings(clock):
+@pytest.mark.parametrize("reason", [POWER_ON, RESET_BUTTON])
+def test_five_quick_power_cycles_reset_the_settings(clock, reason):
     clock.get("/set?brt=20")
-    clock.stop()
+    clock.kill()
+    # A start before this one was longer than ten seconds, or not: the counter says so
+    clock.start()
+    wait_until(lambda: b'"powerCycles":0' in clock.settings())
+    clock.kill()
     for _ in range(4):
-        clock.start(wait=False)
-        wait_until(lambda: "Power cycle count" in clock.log())
-        clock.cut_power()
-    clock.start(wait=False)
+        clock.start(reason, ready="Power cycle count")
+        clock.kill()
+    clock.start(reason, ready=None)
     assert clock.restarted_itself()
     assert "Factory Reset" in clock.screen()
-    clock.start()
+    clock.start(RESTART)
     assert clock.get("/app.json").json()["brt"] == 70
 
 

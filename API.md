@@ -17,9 +17,12 @@ Base address: `http://smartclock.local` or the address on the display. There is 
 | `POST /connect` | Connects to a network (form fields `ssid` and `password`). On failure the clock returns to the previous network. |
 | `POST /reconfigurewifi` | Opens the setup portal for three minutes |
 | `POST /factoryreset` | Erases settings, files and the WiFi network, then restarts |
-| `GET /update`, `POST /update` | Page for, and upload of, new firmware (multipart field `update`). Restarts after success. |
+| `GET /update`, `POST /update` | Page for, and upload of, new firmware (multipart field `update`). A file whose length or checksum is wrong is refused. Restarts after success. |
+| `POST /restart` | In safe mode only: tries a normal start |
 
 Answers: 200 done, 400 wrong value or failed upload (the text says why), 403 request from another website, 404 not found, 405 use POST.
+
+In safe mode (after repeated crashes) only `/`, `/version.json`, `/log`, `/update`, `/factoryreset` and `/restart` exist.
 
 ## `/set`
 
@@ -62,4 +65,6 @@ rest_command:
 - Requests that a browser sends from another website are refused (403). Scripts and Home Assistant do not send an `Origin` or `Referer` header and are not affected.
 - Wrong values give 400 instead of being stored as 0. A missing image gives 404.
 - Uploads outside `/image/` are refused.
+- `/update` refuses damaged, incomplete and gzip-compressed firmware files. Older versions installed them and could then not start.
+- An upload that stops for ten seconds is given up. It used to freeze the clock.
 - A message stays on the screen; it used to disappear within a second.

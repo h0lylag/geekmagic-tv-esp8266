@@ -1,257 +1,212 @@
+#include <ArduinoJson.h>
+#include <coredecls.h>
+#include <memory>
+
 #include "settings.h"
 #include "config.h"
+#include "logger.h"
 
-Settings appSettings;
+// Two flash sectors hold a record each: a header and the settings as JSON. A save writes the sector with the older
+// record, so when the power fails meanwhile the other one is still there.
+#define FLASH_SECTOR_BYTES 4096
+#define RECORD_MAGIC 0x5E771265
+#define RECORD_TEXT_SIZE 1024
 
-#define EEPROM_SIZE 512
-#define SETTINGS_MAGIC 0xCAFE
-#define SETTINGS_ADDR 0
-#define BOOT_COUNTER_MAGIC 0xB007
-#define BOOT_COUNTER_ADDR (SETTINGS_ADDR + sizeof(uint16_t) + sizeof(Settings))
-#define BOOT_FAILURE_THRESHOLD 5         // Reset EEPROM after 5 consecutive boot failures
-#define POWER_CYCLE_COUNTER_MAGIC 0x5C01 // 5C = "Power Cycle"
-#define POWER_CYCLE_COUNTER_ADDR (BOOT_COUNTER_ADDR + sizeof(BootCounter))
 #define POWER_CYCLE_THRESHOLD 5 // Factory reset after 5 quick power cycles
 #define POWER_CYCLE_WINDOW_MS 10000
 
-// CRC32 lookup table for fast calculation
-static const uint32_t crc32_table[16] = {
-    0x00000000, 0x1db71064, 0x3b6e20c8, 0x26d930ac,
-    0x76dc4190, 0x6b6b51f4, 0x4db26158, 0x5005713c,
-    0xedb88320, 0xf00f9344, 0xd6d6a3e8, 0xcb61b38c,
-    0x9b64c2b0, 0x86d3d2d4, 0xa00ae278, 0xbdbdf21c};
+// Up to 2.2.4 and in early dev builds: a magic number, then this structure
+#define OLD_MAGIC 0xCAFE
+#define OLD_VERSION 2
+struct OldSettings {
+    uint16_t magic;
+    uint16_t version;
+    uint16_t padding;
+    uint16_t brightness[2]; // 32-bit numbers, but not aligned
+    uint16_t theme[2];
+    uint8_t lastImage[64];
+    uint16_t gmtOffset[2];
+    uint16_t valid[2];
+    uint16_t crc[2];
+};
+static_assert(sizeof(OldSettings) == 90, "must be as old firmware wrote it");
 
-void settingsInit() {
-    EEPROM.begin(EEPROM_SIZE);
+struct RecordHeader {
+    uint32_t magic;
+    uint32_t sequence; // The highest is the newest
+    uint32_t length;
+    uint32_t crc; // Of the sequence, the length and the text
+};
+
+struct Record {
+    RecordHeader header;
+    char text[RECORD_TEXT_SIZE];
+};
+
+Settings appSettings;
+
+static const uint32_t sectors[2] = {SETTINGS_SECTOR, SETTINGS_SECTOR_2};
+static int newest = 0; // Index in sectors
+static uint32_t newestSequence = 0;
+static uint8_t powerCycles = 0;
+
+static uint32_t recordCrc(const Record &record) {
+    uint32_t crc = crc32(&record.header.sequence, sizeof(uint32_t) * 2);
+    return crc32(record.text, record.header.length, crc);
 }
 
-// Calculate CRC32 checksum for settings (excluding the CRC field itself)
-uint32_t settingsCalculateCRC(const Settings &settings) {
-    uint32_t crc = 0xFFFFFFFF;
-    const uint8_t *data = (const uint8_t *)&settings;
-    size_t len = sizeof(Settings) - sizeof(uint32_t); // Exclude CRC field
+static bool readRecord(int index, Record &record) {
+    uint32_t address = sectors[index] * FLASH_SECTOR_BYTES;
+    return ESP.flashRead(address, reinterpret_cast<uint32_t *>(&record), sizeof(record)) &&
+           record.header.magic == RECORD_MAGIC && record.header.length < sizeof(record.text) &&
+           record.header.crc == recordCrc(record);
+}
 
-    for (size_t i = 0; i < len; i++) {
-        crc ^= data[i];
-        crc = crc32_table[crc & 0x0F] ^ (crc >> 4);
-        crc = crc32_table[crc & 0x0F] ^ (crc >> 4);
+static void toJson(JsonDocument &doc) {
+    doc["brightness"] = appSettings.brightness;
+    doc["theme"] = appSettings.theme;
+    doc["gmtOffset"] = appSettings.gmtOffset;
+    doc["powerCycles"] = powerCycles;
+}
+
+// Takes a number that is there and in range; otherwise the default stays
+template <typename T>
+static void take(JsonVariantConst value, T &setting, T lowest, T highest) {
+    if (value.is<T>() && value.as<T>() >= lowest && value.as<T>() <= highest) {
+        setting = value.as<T>();
     }
+}
 
+static void fromJson(const JsonDocument &doc) {
+    take(doc["brightness"], appSettings.brightness, 0, 100);
+    take(doc["theme"], appSettings.theme, 0, THEME_MAX);
+    take(doc["gmtOffset"], appSettings.gmtOffset, (long)GMT_OFFSET_MIN, (long)GMT_OFFSET_MAX);
+    take(doc["powerCycles"], powerCycles, (uint8_t)0, (uint8_t)255);
+}
+
+static int32_t oldNumber(const uint16_t *halves) {
+    return (int32_t)(halves[0] | (uint32_t)halves[1] << 16);
+}
+
+// The checksum of old firmware: the usual CRC-32, over everything between the magic number and the checksum
+static uint32_t oldCrc(const uint8_t *data, size_t length) {
+    uint32_t crc = 0xFFFFFFFF;
+    while (length--) {
+        crc ^= *data++;
+        for (int bit = 0; bit < 8; bit++) {
+            crc = crc & 1 ? crc >> 1 ^ 0xEDB88320 : crc >> 1;
+        }
+    }
     return ~crc;
 }
 
-// Validate settings structure
-bool settingsValidate(const Settings &settings) {
-    // Check version compatibility
-    if (settings.version != FIRMWARE_VERSION) {
-        Serial.printf("Settings version mismatch: expected %d, got %d\n",
-                      FIRMWARE_VERSION, settings.version);
+static bool loadOldSettings() {
+    alignas(4) uint8_t raw[92];
+    OldSettings old;
+    if (!ESP.flashRead(SETTINGS_SECTOR * FLASH_SECTOR_BYTES, reinterpret_cast<uint32_t *>(raw), sizeof(raw))) {
         return false;
     }
-
-    // Validate CRC
-    uint32_t calculatedCRC = settingsCalculateCRC(settings);
-    if (calculatedCRC != settings.crc) {
-        Serial.printf("Settings CRC mismatch: expected 0x%08X, got 0x%08X\n",
-                      calculatedCRC, settings.crc);
+    memcpy(&old, raw, sizeof(old));
+    if (old.magic != OLD_MAGIC || old.version != OLD_VERSION ||
+        (uint32_t)oldNumber(old.crc) != oldCrc(raw + 2, sizeof(old) - 2 - sizeof(uint32_t))) {
         return false;
     }
-
-    // Sanity checks on values
-    if (settings.brightness < 0 || settings.brightness > 100) {
-        Serial.println(F("Settings brightness out of range"));
-        return false;
-    }
-
-    if (settings.theme < 0 || settings.theme > THEME_MAX) {
-        Serial.println(F("Settings theme out of range"));
-        return false;
-    }
-
+    JsonDocument doc;
+    doc["brightness"] = oldNumber(old.brightness);
+    doc["theme"] = oldNumber(old.theme);
+    doc["gmtOffset"] = oldNumber(old.gmtOffset);
+    fromJson(doc);
     return true;
 }
 
-// Reset settings to factory defaults
-void settingsReset(Settings &settings) {
-    Serial.println(F("Resetting settings to factory defaults"));
+void settingsLoad() {
+    settingsReset();
+    powerCycles = 0;
+    newest = 0; // Without a record the first save goes to the second sector, so settings of old firmware stay
+    newestSequence = 0;
 
-    settings.version = FIRMWARE_VERSION;
-    settings.brightness = 70;
-    settings.theme = 0;
-    settings.lastImage[0] = '\0';
-    settings.gmtOffset = 3600; // Default to +1 hour (CET)
-    settings.valid = true;
-    settings.crc = settingsCalculateCRC(settings);
-}
-
-void settingsLoad(Settings &settings) {
-    uint16_t magic;
-    EEPROM.get(SETTINGS_ADDR, magic);
-
-    if (magic == SETTINGS_MAGIC) {
-        EEPROM.get(SETTINGS_ADDR + 2, settings);
-
-        // Validate loaded settings
-        if (!settingsValidate(settings)) {
-            Serial.println(F("Settings validation failed - resetting to defaults"));
-            settingsReset(settings);
-            settingsSave(settings); // Save valid defaults
-        } else {
-            Serial.println(F("Settings loaded and validated successfully"));
+    auto record = std::unique_ptr<Record>(new Record);
+    JsonDocument doc;
+    bool found = false;
+    for (int index = 0; index < 2; index++) {
+        if (readRecord(index, *record) &&
+            (!found || (int32_t)(record->header.sequence - newestSequence) > 0) &&
+            !deserializeJson(doc, record->text, record->header.length)) {
+            found = true;
+            newest = index;
+            newestSequence = record->header.sequence;
         }
+    }
+    if (found) {
+        // The loop may have ended with the older or a damaged record
+        readRecord(newest, *record);
+        deserializeJson(doc, record->text, record->header.length);
+        fromJson(doc);
+        Serial.println(F("Settings loaded"));
+    } else if (loadOldSettings()) {
+        logPrint(F("Settings taken over from the previous firmware"));
+        settingsSave();
     } else {
-        Serial.println(F("No valid settings found - initializing defaults"));
-        settingsReset(settings);
-        settingsSave(settings); // Save defaults on first boot
+        logPrint(F("No settings found, using the defaults"));
+        settingsSave();
     }
 }
 
-void settingsSave(const Settings &settings) {
-    Settings tempSettings = settings;
-    tempSettings.version = FIRMWARE_VERSION;
-    tempSettings.crc = settingsCalculateCRC(tempSettings);
-
-    uint16_t magic = SETTINGS_MAGIC;
-    EEPROM.put(SETTINGS_ADDR, magic);
-    EEPROM.put(SETTINGS_ADDR + 2, tempSettings);
-    EEPROM.commit();
-
-    Serial.println(F("Settings saved with CRC validation"));
-}
-
-// Boot counter functions for failure detection
-void bootCounterInit() {
-    // Boot counter is already initialized by EEPROM.begin()
-    // Just increment the failure counter
-    bootCounterIncrement();
-}
-
-uint8_t bootCounterGet() {
-    BootCounter counter;
-    uint16_t magic;
-
-    EEPROM.get(BOOT_COUNTER_ADDR, magic);
-
-    if (magic == BOOT_COUNTER_MAGIC) {
-        EEPROM.get(BOOT_COUNTER_ADDR, counter);
-        return counter.failCount;
+void settingsSave() {
+    auto record = std::unique_ptr<Record>(new Record);
+    JsonDocument doc;
+    toJson(doc);
+    String text;
+    serializeJson(doc, text);
+    if (text.length() >= sizeof(record->text)) {
+        logPrint(F("Settings NOT saved: too long"));
+        return;
+    }
+    if (readRecord(newest, *record) && record->header.length == text.length() &&
+        memcmp(record->text, text.c_str(), text.length()) == 0) {
+        return; // Saves wear of the flash memory
     }
 
-    return 0;
-}
+    memset(record.get(), 0, sizeof(Record));
+    memcpy(record->text, text.c_str(), text.length());
+    record->header.magic = RECORD_MAGIC;
+    record->header.sequence = newestSequence + 1;
+    record->header.length = text.length();
+    record->header.crc = recordCrc(*record);
 
-void bootCounterIncrement() {
-    BootCounter counter;
-    uint16_t magic;
-
-    EEPROM.get(BOOT_COUNTER_ADDR, magic);
-
-    if (magic == BOOT_COUNTER_MAGIC) {
-        EEPROM.get(BOOT_COUNTER_ADDR, counter);
-        counter.failCount++;
-    } else {
-        // Initialize boot counter
-        counter.magic = BOOT_COUNTER_MAGIC;
-        counter.failCount = 1;
-        counter.lastBootTime = 0;
+    int target = 1 - newest;
+    if (!ESP.flashEraseSector(sectors[target]) ||
+        !ESP.flashWrite(sectors[target] * FLASH_SECTOR_BYTES, reinterpret_cast<uint32_t *>(record.get()), sizeof(Record)) ||
+        !readRecord(target, *record)) {
+        logPrint(F("Settings NOT saved: the flash memory does not work"));
+        return;
     }
-
-    EEPROM.put(BOOT_COUNTER_ADDR, counter);
-    EEPROM.commit();
-
-    Serial.printf("Boot failure count: %d\n", counter.failCount);
+    newest = target;
+    newestSequence++;
 }
 
-void bootCounterReset() {
-    BootCounter counter;
-    counter.magic = BOOT_COUNTER_MAGIC;
-    counter.failCount = 0;
-    counter.lastBootTime = millis();
-
-    EEPROM.put(BOOT_COUNTER_ADDR, counter);
-    EEPROM.commit();
-
-    Serial.println(F("Boot counter reset - successful boot"));
+void settingsReset() {
+    appSettings = Settings();
 }
 
-bool bootCounterCheckFailsafe() {
-    uint8_t failCount = bootCounterGet();
+void powerCycleCount() {
+    powerCycles++;
+    settingsSave();
+    Serial.printf("Power cycle count: %d/%d\n", powerCycles, POWER_CYCLE_THRESHOLD);
+}
 
-    if (failCount >= BOOT_FAILURE_THRESHOLD) {
-        Serial.printf("FAILSAFE: Boot failure threshold reached (%d failures)\n", failCount);
-        return true;
+bool powerCycleCheckReset() {
+    if (powerCycles < POWER_CYCLE_THRESHOLD) {
+        return false;
     }
-
-    return false;
-}
-
-// Power cycle counter functions for user-initiated factory reset
-void powerCycleCounterInit() {
-    // Increment the power cycle counter
-    powerCycleCounterIncrement();
-}
-
-uint8_t powerCycleCounterGet() {
-    PowerCycleCounter counter;
-    uint16_t magic;
-
-    EEPROM.get(POWER_CYCLE_COUNTER_ADDR, magic);
-
-    if (magic == POWER_CYCLE_COUNTER_MAGIC) {
-        EEPROM.get(POWER_CYCLE_COUNTER_ADDR, counter);
-        return counter.cycleCount;
-    }
-
-    return 0;
-}
-
-void powerCycleCounterIncrement() {
-    PowerCycleCounter counter;
-    uint16_t magic;
-
-    EEPROM.get(POWER_CYCLE_COUNTER_ADDR, magic);
-
-    if (magic == POWER_CYCLE_COUNTER_MAGIC) {
-        EEPROM.get(POWER_CYCLE_COUNTER_ADDR, counter);
-        counter.cycleCount++;
-    } else {
-        // Initialize power cycle counter
-        counter.magic = POWER_CYCLE_COUNTER_MAGIC;
-        counter.cycleCount = 1;
-    }
-
-    EEPROM.put(POWER_CYCLE_COUNTER_ADDR, counter);
-    EEPROM.commit();
-
-    Serial.printf("Power cycle count: %d/%d\n", counter.cycleCount, POWER_CYCLE_THRESHOLD);
-}
-
-void powerCycleCounterReset() {
-    PowerCycleCounter counter;
-    counter.magic = POWER_CYCLE_COUNTER_MAGIC;
-    counter.cycleCount = 0;
-
-    EEPROM.put(POWER_CYCLE_COUNTER_ADDR, counter);
-    EEPROM.commit();
-
-    Serial.println(F("Power cycle counter reset"));
-}
-
-bool powerCycleCounterCheckReset() {
-    uint8_t cycleCount = powerCycleCounterGet();
-
-    if (cycleCount >= POWER_CYCLE_THRESHOLD) {
-        Serial.printf("USER RESET: Power cycle threshold reached (%d cycles)\n", cycleCount);
-        return true;
-    }
-
-    return false;
+    logPrint(F("Switched on five times in a row: factory reset"));
+    powerCycles = 0; // factoryReset saves it
+    return true;
 }
 
 void powerCycleWindowCheck() {
-    static bool cleared = false;
-    if (!cleared && millis() > POWER_CYCLE_WINDOW_MS) {
-        cleared = true;
-        powerCycleCounterReset();
+    if (powerCycles && millis() > POWER_CYCLE_WINDOW_MS) {
+        powerCycles = 0;
+        settingsSave();
     }
 }

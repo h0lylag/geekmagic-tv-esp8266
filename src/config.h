@@ -35,6 +35,7 @@
 
 // Web server
 #define WEB_SERVER_PORT 80
+#define UPLOAD_TIMEOUT_MS 10000 // An upload that is silent for longer has failed
 
 // Update intervals
 #define DISPLAY_UPDATE_INTERVAL 1000
@@ -43,6 +44,15 @@
 #define BUTTON_DEBOUNCE_MS 50
 #define BUTTON_SHORT_PRESS_MAX_MS 800
 #define BUTTON_LONG_PRESS_MIN_MS 2000
+
+// Settings: two sectors of 4096 bytes between the file system and the WiFi data of the SDK, in every layout for
+// 4 MB of flash (eagle.flash.4m*.ld). The first is where the EEPROM library, and so older firmware, keeps its data.
+#define SETTINGS_SECTOR 0x3FB
+#define SETTINGS_SECTOR_2 0x3FA
+
+// Starting
+#define SAFE_MODE_THRESHOLD 5 // After this many unfinished starts in a row the next one is in safe mode
+#define STABLE_AFTER_MS 60000 // The start is finished when the main loop has run for this long
 
 // Filesystem
 #define IMAGE_DIR "/image/"

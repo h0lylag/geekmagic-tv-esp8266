@@ -41,6 +41,7 @@ void displayRenderAPMode();
 void displayRenderImage(const char *path);
 void displayShowMessage(const String &msg);
 void displayShowAPScreen(const char *ssid, const char *password, const char *ip);
+void displayShowSafeMode();
 void displayBlankScreen();
 void displayCycleNextPage();
 void displayToggleBacklight();
