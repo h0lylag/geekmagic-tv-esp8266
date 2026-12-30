@@ -2,51 +2,31 @@
 #define DISPLAY_H
 
 #include <Arduino.h>
-#include <TFT_eSPI.h>
-
-// Define buffer sizes for DisplayState char arrays
-#define DISPLAY_LINE_BUFFER_SIZE 64
-#define DISPLAY_IP_BUFFER_SIZE 24
-#define DISPLAY_PATH_BUFFER_SIZE 64
-#define DISPLAY_SSID_BUFFER_SIZE 36
-#define DISPLAY_PASS_BUFFER_SIZE 16
 
 struct DisplayState {
-    char line1[16]; // Used for NTP time
+    char time[16];
     char date[16];
-    char line2[DISPLAY_LINE_BUFFER_SIZE];      // Used for custom messages
-    char ipInfo[DISPLAY_IP_BUFFER_SIZE];       // IP address or network info to show at top
-    bool showImage;                            // True if an image is currently displayed
-    char imagePath[DISPLAY_PATH_BUFFER_SIZE];  // Path to the image file
-    bool apMode;                               // True when showing AP mode credentials screen
-    char apSSID[DISPLAY_SSID_BUFFER_SIZE];     // AP mode SSID to display
-    char apPassword[DISPLAY_PASS_BUFFER_SIZE]; // AP mode password to display
+    char message[64]; // Shown below the date
+    char ipInfo[24];
+    bool showImage;
+    char imagePath[64]; // The last image. Empty: there is none
+    bool apMode;        // Shows the name and password of the clock's own network
+    char apSSID[36];
+    char apPassword[16];
 };
-
-// Previous state for selective redraw (eliminate flickering)
-struct PreviousDisplayState {
-    char line1[16];
-    char line2[DISPLAY_LINE_BUFFER_SIZE];
-    char ipInfo[DISPLAY_IP_BUFFER_SIZE];
-    char date[16];
-    int prevTimeWidth; // Track previous time text width for proper clearing
-    int prevDateWidth; // Track previous date text width for proper clearing
-};
-
-void displayInit();
-void displaySetBrightness(int brightness);
-void displayUpdate();
-void displayRenderClock();
-void displayRenderAPMode();
-void displayRenderImage(const char *path);
-void displayShowMessage(const String &msg);
-void displayShowAPScreen(const char *ssid, const char *password, const char *ip);
-void displayShowSafeMode();
-void displayBlankScreen();
-void displayCycleNextPage();
-void displayToggleBacklight();
 
 extern DisplayState displayState;
-extern TFT_eSPI tft;
+
+void displayInit();
+void displayUpdate(); // Draws what changed in displayState
+
+void displayShowMessage(const String &msg); // Until the next displayUpdate()
+void displayShowProgress(int percent);
+void displayShowAPScreen(const char *ssid, const char *password, const char *ip);
+void displayShowSafeMode();
+void displayCycleNextPage(); // Between the clock and the image
+
+void displaySetBrightness(int brightness); // 0 to 100
+void displayToggleBacklight();
 
 #endif

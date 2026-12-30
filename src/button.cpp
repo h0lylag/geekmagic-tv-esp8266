@@ -2,61 +2,50 @@
 #include "config.h"
 #include "logger.h"
 
-// Button state tracking
-static bool lastButtonState = HIGH;
-static bool currentButtonState = HIGH;
-static unsigned long buttonPressStartTime = 0;
-static unsigned long lastDebounceTime = 0;
-static bool buttonPressed = false;
+// The button connects the pin to ground: LOW is pressed
+static int lastReading = HIGH;
+static int state = HIGH; // The reading once it is stable
+static unsigned long lastChange = 0;
+static unsigned long pressedAt = 0;
+static bool pressed = false; // Stays false for a button that was already down at the start
 
 void buttonInit() {
     pinMode(PIN_BUTTON, INPUT_PULLUP);
-    lastButtonState = digitalRead(PIN_BUTTON);
-    currentButtonState = lastButtonState;
+    lastReading = state = digitalRead(PIN_BUTTON);
     logPrintf("Button initialized on GPIO%d (INPUT_PULLUP)", PIN_BUTTON);
 }
 
 ButtonPress buttonUpdate() {
-    // Read current button state (LOW when pressed with pullup)
-    bool reading = digitalRead(PIN_BUTTON);
-
-    // Check if button state changed (for debouncing)
-    if (reading != lastButtonState) {
-        lastDebounceTime = millis();
+    int reading = digitalRead(PIN_BUTTON);
+    if (reading != lastReading) {
+        lastReading = reading;
+        lastChange = millis();
     }
-
-    // Debounce: only accept state change after debounce time
-    if ((millis() - lastDebounceTime) > BUTTON_DEBOUNCE_MS) {
-        // If the button state has changed after debounce
-        if (reading != currentButtonState) {
-            currentButtonState = reading;
-
-            // Button was just pressed (HIGH -> LOW with pullup)
-            if (currentButtonState == LOW && !buttonPressed) {
-                buttonPressStartTime = millis();
-                buttonPressed = true;
-                logPrint("Button pressed");
-            }
-            // Button was just released (LOW -> HIGH with pullup)
-            else if (currentButtonState == HIGH && buttonPressed) {
-                unsigned long pressDuration = millis() - buttonPressStartTime;
-                buttonPressed = false;
-
-                logPrintf("Button released after %lu ms", pressDuration);
-
-                // Determine press type
-                if (pressDuration >= BUTTON_LONG_PRESS_MIN_MS) {
-                    logPrint("Long press detected");
-                    return BUTTON_LONG;
-                } else if (pressDuration <= BUTTON_SHORT_PRESS_MAX_MS) {
-                    logPrint("Short press detected");
-                    return BUTTON_SHORT;
-                }
-                // Between short and long threshold - ignore
-            }
-        }
+    if (reading == state || millis() - lastChange <= BUTTON_DEBOUNCE_MS) {
+        return BUTTON_NONE;
     }
+    state = reading;
 
-    lastButtonState = reading;
-    return BUTTON_NONE;
+    if (state == LOW) {
+        pressed = true;
+        pressedAt = millis();
+        logPrint(F("Button pressed"));
+        return BUTTON_NONE;
+    }
+    if (!pressed) {
+        return BUTTON_NONE;
+    }
+    pressed = false;
+
+    unsigned long duration = millis() - pressedAt;
+    logPrintf("Button released after %lu ms", duration);
+    if (duration >= BUTTON_LONG_PRESS_MIN_MS) {
+        logPrint(F("Long press detected"));
+        return BUTTON_LONG;
+    }
+    if (duration <= BUTTON_SHORT_PRESS_MAX_MS) {
+        logPrint(F("Short press detected"));
+        return BUTTON_SHORT;
+    }
+    return BUTTON_NONE; // Neither short nor long
 }

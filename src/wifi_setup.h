@@ -4,7 +4,6 @@
 #include <Arduino.h>
 
 extern bool wifiFailsafeMode; // True while the clock has its own network instead of a connection
-extern String apPassword;     // Password of that network, new at every start
 
 void setupWiFi();
 void monitorWiFi();

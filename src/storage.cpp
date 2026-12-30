@@ -1,4 +1,3 @@
-// The libraries first: display.h includes TFT_eSPI, which switches off names that they need (FS_NO_GLOBALS)
 #include <LittleFS.h>
 
 #include "storage.h"

@@ -1,4 +1,3 @@
-// The libraries first: display.h includes TFT_eSPI, which switches off names that they need (FS_NO_GLOBALS)
 #include <ArduinoJson.h>
 #include <ESP8266WiFi.h>
 #include <LittleFS.h>
@@ -16,10 +15,6 @@
 #include "wifi_setup.h"
 
 static WebServer server(WEB_SERVER_PORT);
-
-int currentBrightness = 70;
-int currentTheme = 0;
-char currentImage[DISPLAY_PATH_BUFFER_SIZE];
 
 static File uploadFile;
 static String uploadPath;             // File being uploaded; empty when the upload was refused
@@ -77,9 +72,9 @@ static bool parseNumber(const String &text, long &value) {
 
 static void handleAppJson() {
     JsonDocument doc;
-    doc["theme"] = currentTheme;
-    doc["brt"] = currentBrightness;
-    doc["img"] = currentImage;
+    doc["theme"] = appSettings.theme;
+    doc["brt"] = appSettings.brightness;
+    doc["img"] = displayState.imagePath;
     doc["gmtOffset"] = appSettings.gmtOffset;
     sendJson(doc);
 }
@@ -97,7 +92,7 @@ static void handleSpaceJson() {
 
 static void handleBrtJson() {
     JsonDocument doc;
-    doc["brt"] = String(currentBrightness); // Text, as in the GeekMagic API
+    doc["brt"] = String(appSettings.brightness); // Text, as in the GeekMagic API
     sendJson(doc);
 }
 
@@ -121,7 +116,7 @@ static void handleSet() {
                                  gmtOffset < GMT_OFFSET_MIN || gmtOffset > GMT_OFFSET_MAX)) {
         return sendText(400, F("gmt must be a number of seconds from -43200 to 50400"));
     }
-    if (server.hasArg("img") && server.arg("img").length() >= sizeof(currentImage)) {
+    if (server.hasArg("img") && server.arg("img").length() >= sizeof(displayState.imagePath)) {
         return sendText(400, F("img is too long"));
     }
     if (server.arg("img").length() && !(storageReady && LittleFS.exists(server.arg("img")))) {
@@ -130,14 +125,12 @@ static void handleSet() {
 
     bool updated = false;
     if (server.hasArg("brt")) {
-        currentBrightness = constrain(brightness, 0L, 100L);
-        displaySetBrightness(currentBrightness);
-        appSettings.brightness = currentBrightness;
+        appSettings.brightness = constrain(brightness, 0L, 100L);
+        displaySetBrightness(appSettings.brightness);
         updated = true;
     }
     if (server.hasArg("theme")) {
-        currentTheme = theme;
-        appSettings.theme = currentTheme;
+        appSettings.theme = theme;
         updated = true;
     }
     if (server.hasArg("gmt")) {
@@ -145,9 +138,8 @@ static void handleSet() {
         updated = true;
     }
     if (server.hasArg("img")) {
-        strlcpy(currentImage, server.arg("img").c_str(), sizeof(currentImage));
-        strlcpy(displayState.imagePath, currentImage, sizeof(displayState.imagePath));
-        displayState.showImage = currentImage[0] != '\0'; // Empty: back to the clock
+        strlcpy(displayState.imagePath, server.arg("img").c_str(), sizeof(displayState.imagePath));
+        displayState.showImage = displayState.imagePath[0] != '\0'; // Empty: back to the clock
         displayUpdate();
         updated = true;
     }
@@ -191,7 +183,7 @@ static void handleFileUpload() {
             return failUpload("request from another website");
         }
         if (dir != IMAGE_DIR || upload.filename.isEmpty() || upload.filename.indexOf('/') >= 0 ||
-            path.length() >= sizeof(currentImage)) {
+            path.length() >= sizeof(displayState.imagePath)) {
             return failUpload("only files in /image/ with a short name are accepted");
         }
         if (!storageReady) {
@@ -245,7 +237,7 @@ static void handleApiUpdate() {
     // Shown below the date until the next update; without line1 the text disappears. as<String>() also takes a
     // number or a boolean.
     String message = doc["line1"].isNull() ? String() : doc["line1"].as<String>();
-    strlcpy(displayState.line2, message.c_str(), sizeof(displayState.line2));
+    strlcpy(displayState.message, message.c_str(), sizeof(displayState.message));
     displayState.showImage = false;
     displayUpdate();
     sendText(200, F("OK"));

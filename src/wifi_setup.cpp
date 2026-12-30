@@ -1,4 +1,3 @@
-// The libraries first: display.h includes TFT_eSPI, which switches off names that they need (FS_NO_GLOBALS)
 #include <ESP8266WiFi.h>
 #include <WiFiManager.h>
 
@@ -10,7 +9,7 @@
 #include "startup.h"
 
 bool wifiFailsafeMode = false;
-String apPassword = "";
+static String apPassword; // Of the clock's own network, new at every start
 
 static WiFiManager wifiManager;
 static unsigned long lastWiFiCheck = 0;
@@ -35,11 +34,17 @@ static void blockPortalUpdate() {
 }
 
 static void preparePortal() {
+    displayShowAPScreen(WIFI_AP_NAME, apPassword.c_str(), "192.168.4.1");
     const char *menu[] = {"wifi", "info", "exit"};
     wifiManager.setMenu(menu, 3);
     wifiManager.setShowInfoUpdate(false);
     wifiManager.setWebServerCallback(blockPortalUpdate);
     wifiManager.setConfigPortalTimeout(WIFI_TIMEOUT);
+}
+
+static void showConnected() {
+    displayShowMessage("WiFi OK\n" + WiFi.localIP().toString());
+    delay(2000);
 }
 
 static bool tryConnectWiFi(int maxAttempts) {
@@ -74,11 +79,7 @@ static bool tryConnectWiFi(int maxAttempts) {
         if (WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress(0, 0, 0, 0)) {
             Serial.println(F("WiFi connected!"));
             Serial.printf("IP: %s\n", WiFi.localIP().toString().c_str());
-
-            char ipMsgBuffer[64];
-            snprintf(ipMsgBuffer, sizeof(ipMsgBuffer), "WiFi OK\n%s", WiFi.localIP().toString().c_str());
-            displayShowMessage(ipMsgBuffer);
-            delay(2000);
+            showConnected();
             return true;
         }
 
@@ -135,7 +136,6 @@ void setupWiFi() {
     }
 
     Serial.printf("WiFi connection failed - starting the config portal (timeout: %d seconds)\n", WIFI_TIMEOUT);
-    displayShowAPScreen(WIFI_AP_NAME, apPassword.c_str(), "192.168.4.1");
     preparePortal();
     if (!wifiManager.autoConnect(WIFI_AP_NAME, apPassword.c_str())) {
         startFailsafeAP();
@@ -143,8 +143,7 @@ void setupWiFi() {
     }
 
     displayState.apMode = false;
-    displayShowMessage("WiFi OK\n" + WiFi.localIP().toString());
-    delay(2000);
+    showConnected();
 }
 
 void monitorWiFi() {
@@ -179,7 +178,6 @@ void monitorWiFi() {
 }
 
 void openConfigPortal() {
-    displayShowAPScreen(WIFI_AP_NAME, apPassword.c_str(), "192.168.4.1");
     preparePortal();
     wifiManager.startConfigPortal(WIFI_AP_NAME, apPassword.c_str());
     // Connected, or nobody used the portal: start again with the saved network

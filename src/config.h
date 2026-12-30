@@ -5,10 +5,6 @@
 #define PIN_BACKLIGHT 5
 #define PIN_BUTTON 4
 
-// Display settings
-#define DISPLAY_WIDTH 240
-#define DISPLAY_HEIGHT 240
-
 // WiFi settings
 #define WIFI_AP_NAME "SmartClock-Setup"
 // AP password is auto-generated (8-digit numeric) at runtime

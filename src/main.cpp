@@ -51,9 +51,7 @@ static void setupOTA() {
 
         static int lastPercent = -1;
         if (percent != lastPercent) {
-            tft.fillRect(20, 130, 200, 20, TFT_BLACK);
-            tft.drawRect(20, 130, 200, 20, TFT_WHITE);
-            tft.fillRect(22, 132, (percent * 196) / 100, 16, TFT_BLUE);
+            displayShowProgress(percent);
             lastPercent = percent;
         }
     });
@@ -83,7 +81,6 @@ void setup() {
     Serial.begin(115200);
     delay(100);
 
-    loggerInit();
     logPrint(F("SmartClock starting, firmware " FIRMWARE_VERSION_STRING));
 
     startupBegin();
@@ -104,9 +101,7 @@ void setup() {
     }
 
     displayInit();
-    currentBrightness = appSettings.brightness;
-    currentTheme = appSettings.theme;
-    displaySetBrightness(currentBrightness);
+    displaySetBrightness(appSettings.brightness);
     buttonInit();
 
     displayShowMessage(F("SmartClock\nInitializing..."));
@@ -139,13 +134,13 @@ void setup() {
 static void clockUpdate() {
     time_t now = time(nullptr);
     if (now < 1600000000) { // Not synchronised yet
-        strlcpy(displayState.line1, "--:--:--", sizeof(displayState.line1));
+        strlcpy(displayState.time, "--:--:--", sizeof(displayState.time));
         displayState.date[0] = '\0';
     } else {
         now += appSettings.gmtOffset;
         struct tm local;
         gmtime_r(&now, &local);
-        strftime(displayState.line1, sizeof(displayState.line1), "%H:%M:%S", &local);
+        strftime(displayState.time, sizeof(displayState.time), "%H:%M:%S", &local);
         strftime(displayState.date, sizeof(displayState.date), "%d-%m-%Y", &local);
     }
     strlcpy(displayState.ipInfo, WiFi.localIP().toString().c_str(), sizeof(displayState.ipInfo));
