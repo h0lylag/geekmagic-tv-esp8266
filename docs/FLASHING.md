@@ -26,6 +26,14 @@ The first install needs a USB-to-TTL converter. Later updates go over WiFi.
 | Converter GND | Board GND |
 | Board GPIO0 | Board GND, for flash mode |
 
+### With a Raspberry Pi
+
+The serial port of a Raspberry Pi also works instead of a converter; it uses 3.3 V as well. These are the wires for programming a clock with a Pi 3:
+
+![Raspberry Pi 3 wired to the clock for programming](images/clock-programming.png)
+
+To read the serial log only, [two wires are enough](images/clock-uart.png).
+
 ## Install
 
 1. Connect all wires while the clock has no power.

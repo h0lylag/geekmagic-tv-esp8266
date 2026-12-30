@@ -5,3 +5,4 @@
 *.map
 src/web_pages.h
 test/host/build/
+INCIDENT-*.md
