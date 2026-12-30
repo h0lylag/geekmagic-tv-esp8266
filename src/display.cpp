@@ -27,64 +27,22 @@ bool tft_output(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t *bitmap) 
     return 1;
 }
 
-// Helper function to wrap text
-std::vector<String> wrapText(String text, int font, int maxWidth) {
+// Breaks a text at its spaces into lines that fit. A word that is too long gets a line of its own.
+static std::vector<String> wrapText(const String &text, int font, int maxWidth) {
     std::vector<String> lines;
-    if (text.isEmpty()) {
-        lines.push_back("");
-        return lines;
-    }
-
-    // Set the font for text width calculations
+    String line;
     tft.setTextFont(font);
-
-    String currentLine = "";
-    String word = "";
-    // Temporarily increase buffer size to handle longer lines during word accumulation
-    currentLine.reserve(text.length() + 10);
-    word.reserve(text.length() + 10);
-
-    for (size_t i = 0; i < text.length(); i++) {
-        char c = text.charAt(i);
-        if (c == ' ') {                                         // Check if adding the word exceeds maxWidth
-            if (tft.textWidth(currentLine + word) > maxWidth) { // Use textWidth with current font set
-                // If current line is not empty, add it and start a new line with the word
-                if (!currentLine.isEmpty()) {
-                    lines.push_back(currentLine);
-                    currentLine = word; // Start new line with the current word
-                } else {
-                    // Word itself is longer than maxWidth, force break within word if needed
-                    // For simplicity, for now just add the too-long word on its own line
-                    lines.push_back(word);
-                    currentLine = "";
-                }
-            } else {
-                currentLine += word;
-            }
-            currentLine += " "; // Add space after word
-            word = "";
-        } else {
-            word += c;
+    for (unsigned start = 0; start < text.length();) {
+        int space = text.indexOf(' ', start);
+        unsigned end = space < 0 ? text.length() : space;
+        if (line.length() && tft.textWidth(line + text.substring(start, end)) > maxWidth) {
+            lines.push_back(line);
+            line = "";
         }
+        line += text.substring(start, end + 1); // With the space
+        start = end + 1;
     }
-
-    // Add the last word/part of word
-    if (!word.isEmpty()) {
-        if (tft.textWidth(currentLine + word) > maxWidth) { // Use textWidth with current font set
-            if (!currentLine.isEmpty()) {
-                lines.push_back(currentLine);
-            }
-            lines.push_back(word);
-        } else {
-            currentLine += word;
-        }
-    }
-
-    // Add the last line if not empty
-    if (!currentLine.isEmpty()) {
-        lines.push_back(currentLine);
-    }
-
+    lines.push_back(line);
     return lines;
 }
 

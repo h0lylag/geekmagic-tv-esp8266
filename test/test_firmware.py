@@ -89,6 +89,12 @@ def test_message_that_is_not_plain_text(shared_clock, value, shown):
     assert shown in shared_clock.screen()
 
 
+def test_long_message_is_wrapped(shared_clock):
+    lines = ["The washing machine is ready ", "now"]
+    assert shared_clock.post("/api/update", json={"line1": "".join(lines)}).text == "OK"
+    assert [x for x in shared_clock.screen() if x in lines] == lines
+
+
 @pytest.mark.parametrize("body", ["", "no json", "[1]", '"text"', '{"line1":'])
 def test_update_with_invalid_json(shared_clock, body):
     assert shared_clock.post("/api/update", data=body).status_code == 400
